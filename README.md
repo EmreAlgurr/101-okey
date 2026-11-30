@@ -1,6 +1,6 @@
 # Resmi Profesyonel 101 Okey — Oyun Motoru, Tam El Çözücü, Yapay Zekâ ve Matematiksel Strateji El Kitabı
 
-Python ile sıfırdan geliştirilmiş, **Resmi Profesyonel 101 Okey** kurallarını (ve opsiyonel **Katlamalı + 10× Taş Yedirme Cezalı** ev kurallarını) eksiksiz uygulayan; milisaniye düzeyinde çalışan tam el çözücülü (*Branch & Bound*), bilgi-kümesi tabanlı yapay zekâ ajanlarına (`PlannerAgent`, `IS-MCTS`, `Neural IS-MCTS`, `Heuristic`) ve yerel bir web arayüzüne sahip açık kaynaklı oyun motoru ve matematiksel strateji araştırma projesi.
+Python ile sıfırdan geliştirilmiş; **Resmi Profesyonel 101 Okey** kurallarını (**Tekli / Takımlı (Eşli)**, **Düz / Katlamalı** ve **`150+` Açılış Bonusu (`-202`)** ile) eksiksiz uygulayan; milisaniye düzeyinde çalışan tam el çözücülü (*Branch & Bound*), bilgi-kümesi tabanlı yapay zekâ ajanlarına (`PlannerAgent`, `IS-MCTS`, `Neural IS-MCTS`, `Heuristic`) ve yerel bir web arayüzüne sahip açık kaynaklı oyun motoru ve matematiksel strateji araştırma projesi.
 
 ---
 
@@ -10,256 +10,267 @@ Python ile sıfırdan geliştirilmiş, **Resmi Profesyonel 101 Okey** kuralları
 101 okey/
 ├── tiles.py                   # 106 taşlık deste, Gösterge/Okey/Sahte Okey, per/seri/çift doğrulama
 ├── solver.py                  # Tam Branch & Bound el çözücü (Seri >=101, Çift >=5, min deadwood)
-├── engine.py                  # 4 oyunculu headless oyun motoru, cezalar, çarpanlar, ev kuralları
+├── engine.py                  # 4 oyunculu headless oyun motoru (Tekli/Eşli, Düz/Katlamalı, 150+ = -202)
 ├── benchmark.py               # Koltuk rotasyonlu çoklu ajan turnuva kıyaslayıcısı
-├── analyze_strategy.py        # Karar telemetrisi & Counterfactual EV strateji raporu çıkarıcı
+├── analyze_strategy.py        # 4 modda karar telemetrisi, 150-chase & Counterfactual Okey EV analizi
 ├── agents/
 │   ├── base.py                # Ortak Agent arayüzü (yalnızca Observation görür, hile yapamaz)
 │   ├── heuristic_agent.py     # Güçlü kural tabanlı taban ajan + taş sayma savunması
 │   ├── ismcts_agent.py        # PUCT + Top-K budamalı Single-Observer IS-MCTS
 │   ├── neural_ismcts_agent.py # PyTorch PolicyValueNet güdümlü sıfır-rollout IS-MCTS
-│   └── planner_agent.py       # CRN (Common Random Numbers) tabanlı PlannerAgent v1 & v2.1
+│   └── planner_agent.py       # CRN (Common Random Numbers) tabanlı PlannerAgent v1 & v2
 ├── ml/
-│   ├── encoding.py            # 400 boyutlu durum tensörü & 61 boyutlu maskelenmiş aksiyon uzayı
+│   ├── encoding.py            # 402 boyutlu durum tensörü (Tekli/Eşli + Katlamalı) & 61 boyutlu aksiyon uzayı
 │   ├── model.py               # LayerNorm + GELU ResMLP PolicyValueNet
-│   └── train_supervised.py    # CUDA destekli supervised warm-start eğitim boru hattı
+│   └── train_supervised.py    # CUDA destekli 4-modlu supervised warm-start eğitim boru hattı
 ├── web/
-│   ├── server.py              # FastAPI backend (Oyna & Seyret modları)
+│   ├── server.py              # FastAPI backend (Oyna & Seyret, Eşli/Katlamalı modları)
 │   └── static/index.html      # Sıfır-build-step koyu zümrüt çuha temalı Web UI
 └── tests/
-    ├── test_rules.py          # Resmi kurallar, 12-13-1 yasağı, Sahte Okey, çarpanlar, 10× ceza
+    ├── test_rules.py          # Resmi kurallar, 12-13-1 yasağı, 150+ (-202), Eşli baraj & el silme
     ├── test_agents.py         # Ajan yasallığı, determinizasyon, hız ve bilgi-gizliliği testleri
     └── test_ml.py             # Tensör boyutları, aksiyon maskeleme ve Neural IS-MCTS testleri
 ```
 
 ---
 
-## 2. Oyun Motoru (`engine.py` & `solver.py`) Nasıl Çalışır?
+## 2. Oyun Kuralları & Motor (`engine.py` & `solver.py`) Nasıl Çalışır?
 
 ### Taşlar, Gösterge ve Sahte Okey (`tiles.py`)
-- **106 Taş:** 4 renk (`RED`, `YELLOW`, `BLUE`, `BLACK`), 1–13 arası ikişer kopya (104 taş) + **2 Sahte Okey**.
+- **106 Taş:** 4 renk (`RED`, `YELLOW`, `BLUE`, `BLACK`), `1–13` arası ikişer kopya (104 taş) + **2 Sahte Okey**.
 - **Gösterge ve Okey:** Ortadaki desteden açılan gösterge taşının aynı renginde `(numara % 13) + 1` numaralı taş **Okey** olur (`13 → 1` döner). **Sahte Okey**, joker değildir; yalnızca aktif Okey'in rengini ve numarasını birebir temsil eder.
 - **Kesin Kurallar:** `12-13-1` sarmal serisi hem `build_run`, hem `validate_meld`, hem de `solver.py` içinde kesin olarak reddedilir.
 
 ### Tam El Çözücü (`solver.py`)
-- Pivot-taş sıralı **Branch & Bound** algoritması kullanır; 6+ uzunluktaki serileri 3–5'lik alt serilere bölerek (aynı puan ve aynı taş çoklu kümesiyle) dallanmayı minimize eder.
+- Pivot-taş sıralı **Branch & Bound** algoritması kullanır; 6+ uzunluktaki serileri 3–5'lik alt serilere bölerek dallanmayı minimize eder.
 - `solve_best_opening`: El açma için maksimum seri/per puanını bulur (`>= 101` veya Katlamalı barajı).
-- `solve_best_pairs`: En fazla çift sayısını bulur; eldeki Okey'leri en yüksek tekil taşlarla eşleyerek kalan deadwood cezasını azaltır.
+- `solve_best_pairs`: En fazla çift sayısını bulur; eldeki Okey'leri en yüksek tekil taşlarla eşleyerek deadwood cezasını azaltır.
 - `solve_min_deadwood`: Açılmış ellerde kalan cezayı minimize eden perleri (kullanılmayan Okey'in `+101` cezasını hesaba katarak) çözer.
 - **Performans:** 2 Okey içeren 22 taşlık ellerde dahi ortalama **1.61 ms** (maksimum **8.49 ms**).
 
-### Tur Döngüsü, Cezalar ve Skorlama (`engine.py`)
+### Tur Döngüsü, 150+ Bonusu ve Takımlı (Eşli) Kurallar (`engine.py`)
 - **Dağıtım:** Başlayan oyuncuya 22, diğer 3 oyuncuya 21 taş; ortada 21 taşlık çekme destesi.
-- **Standart Arayüz:** `reset()`, `step(action)`, `get_legal_actions()`, `get_observation(player_id)` ve hızlı simülasyonlar için `clone()`.
-- **Yandan Taş Alma (`TAKE_DISCARD`):** Solundaki oyuncunun attığı taşı almak **yalnızca** o taş aynı tur içinde hemen açılışta, yeni perde veya işlek olarak kullanılabiliyorsa yasaldır (`must_use_tile_id` ile zorunlu kılınır).
-- **Cezalar (`penalties[player_id]`):**
+- **Yandan Taş Alma (`TAKE_DISCARD`):** Solundaki oyuncunun attığı taşı almak **yalnızca** o taş aynı tur içinde hemen açılışta, yeni perde veya işlek olarak kullanılabiliyorsa yasaldır (`must_use_tile_id` ile zorunlu kılınır). Yandan taş alımında taş yedirme cezası yoktur.
+- **`150+` Açılış Bonusu (`-202`):** Seri/per ile elini **`≥ 150` puanla** açan oyuncuya anında **`-202` puan bonus** yazılır.
+- **Oyun İçi Cezalar:**
   - Masadaki açık perlere işlenebilen (**işlek**) bir taşı bitmeden atmak: **`+101`**
   - Bitmeden **Okey** atmak: **`+101`**
-  - **Ev Kuralı (`feed_penalty_multiplier=10`):** Attığın taşı bir sonraki oyuncu `TAKE_DISCARD` ile alırsa, taşı atan oyuncuya anında **`taş_değeri × 10`** ceza yazılır (ör. `12` yedirirsen `+120`).
+- **Takımlı (Eşli) Mod (`team_mode=True`):**
+  - Karşılıklı oturanlar eş olur: **Takım 0 = `(P0, P2)`**, **Takım 1 = `(P1, P3)`**.
+  - **Asimetrik Katlamalı Barajı:** Eşinin açtığı yüksek sayı seni yükseltmez — örneğin eşin `140` açtıysa sen hâlâ `101` ile açabilirsin; rakipler ise en az `141` açmak zorundadır. Aynı kural çift barajı için de geçerlidir.
+  - **Eş El Silme (101 Okey Plus Standardı):** Bir oyuncu elini bitirdiğinde, **eşinin elinde kalan taşların cezası (açmamış olsa bile) silinir (`0` puan)**; yalnızca oyun içi ceza/bonusları (ör. `+101` işlek cezası veya `-202` 150+ bonusu) kalır.
 - **El Sonu Puanlama (En Düşük Skor Kazanır):**
-  - Normal bitme: **`-101`**
-  - **Okeyle Bitme** / **Elden Bitme** / **Çiftle Bitme**: **`-202`** ve tüm rakiplerin el cezaları **×2** (Elden + Okey birlikte **`-404`** ve rakipler **×4**).
-  - Açamayan rakip: Sabit **`+202`** (çarpanlarla `+404` / `+808`).
-  - Seri açmış rakip: Kalan taşların toplamı (elde kalan Okey **`+101`**).
-  - Çift açmış rakip: Kalan taşların toplamı **×2** (kazanan çarpanı ile üst üste biner).
+  - Normal bitme: **`-101`** | **Okeyle / Elden / Çiftle Bitme:** her biri **`×2`** çarpan (birikir; ör. Elden + Okey = **`-404`** ve rakiplere **`×4`**).
+  - Açamayan rakip: Sabit **`+202`** × `win_multiplier`.
+  - Seri açmış rakip: Kalan taşların toplamı (elde kalan Okey **`+101`**) × `win_multiplier`.
+  - Çift açmış rakip: `(Kalan taşların toplamı × 2)` × `win_multiplier`.
+  - Ortadaki deste biterse kazanan bonusu ve eş el silme uygulanmaz; herkes kendi el cezasını + oyun içi ceza/bonuslarını alır.
 
 ---
 
-## 3. Yapay Zekâ Gelişim Süreci & Benchmark Sonuçları
+## 3. Yapay Zekâ Gelişim Süreci, CUDA Eğitimi & Benchmark Sonuçları
 
-Tüm turnuvalar **koltuk sırası döndürülerek** (4 koltuğun tamamı eşit paylaşılarak) ve ajanların yalnızca kendi `Observation` nesnesini görmesi zorunlu tutularak koşulmuştur.
+### Yeni Kurallar İçin `PolicyValueNet v2` CUDA Eğitimi
+- **Durum Tensörü:** `STATE_DIM = 402` (7 taş düzlemi × 52 + 38 bağlam/kural/çözücü özelliği; `katlamali` ve `team_mode` bayrakları dahil), `ACTION_DIM = 61`.
+- **Veri Seti:** Tüm 4 modda (Tekli Düz, Tekli Katlamalı, Takımlı Düz, Takımlı Katlamalı — hepsinde `150+ = -202` aktif) eşit dağıtılmış **2.400 oyun / 76.704 karar örneği** (69.034 eğitim / 7.670 doğrulama).
+- **Eğitim Sonucu (NVIDIA RTX 4060 CUDA, 18 Epoch):** En iyi doğrulama kaybı **`val_loss = 1.0235`** (Epoch 4), zirve doğrulama politika doğruluğu **`%69.31`** (Epoch 6), doğrulama değer MSE **`0.0311`** (`checkpoints/pv_net_v2.pt`).
 
-| Aşama / Ajan | Ort. Skor (↓ iyi) | Kazanma % | Açma % | +101 Ceza/El | Karar Süresi |
-|---|---:|---:|---:|---:|---:|
-| **Faz 2:** `IS-MCTS` (UCB1, 50 iter) | 99.65 | %5.0 | %60.0 | 0.000 | 82.2 ms |
-| **Faz 2.5:** `IS-MCTS` (PUCT + Top-K, 120 iter) | 65.00 | %10.0 | %72.5 | 0.000 | 500.5 ms |
-| **Faz 3:** `Neural-ISMCTS` (ResMLP, 120 iter) | 78.42 | %10.0 | %67.5 | 0.000 | 809.2 ms |
-| **Taban Ajan:** `HeuristicAgent` (3x ortalama) | 61.51 | %8.9 | %80.6 | 0.000 | 0.24 ms |
-| **Faz 4:** **`PlannerAgent v2` (80 CRN senaryo)** | **40.48** | **%16.7** | %78.3 | **0.000** | **199.5 ms** |
+### Turnuva Benchmark Özeti
+Tüm turnuvalar **koltuk rotasyonlu** ve yalnızca `Observation` kullanılarak koşulmuştur:
 
-### Neden `PlannerAgent` Diğerlerini Açık Ara Geçti?
-1. **Kısa Oyun Ufku & Çekiş Varyansı:** Ortada yalnızca 21 taş vardır; yani bir oyuncu el boyunca ortalama **sadece ~5 kez taş çeker**. Rastgele rakip elleri üzerinden 120 ağaç iterasyonu bölmek (IS-MCTS), her aksiyon başına ~20 gürültülü çekiş simülasyonu düşürdüğü için taş atma kararlarında yüksek varyans üretiyordu.
-2. **Supervised Öğrenmenin Sınırı (Faz 3):** `PolicyValueNet` (RTX 4060 CUDA üzerinde 1.500 oyundan üretilen 49.979 örnekte **%68.94 doğrulama başarısı**), `HeuristicAgent`'ı taklit ettiği için öğretmeninin üst sınırını aşamadı ve geciktirilmiş açılış durumlarını veri setinde hiç göremedi.
-3. **Common Random Numbers (CRN) ile Doğrudan EV Optimizasyonu (`PlannerAgent v2 / v2.1`):**
-   - `PlannerAgent`, rastgele rakip hamleleri simüle etmek yerine eldeki görünmeyen taş havuzundan **aynı 80 çekiş senaryosunu (CRN)** örnekleyerek her aday taş atışı, yandan alma ve çift-açma kararının **gerçek beklenen el sonu skorunu** doğrudan hesaplar.
-   - `v2.1` yükseltmesiyle: eli `≤ 4` taşa düşen açık rakiplere karşı **erken bitme riski (horizon truncation)** ve **sağdaki oyuncuya taş yedirme maliyeti (`next_player_feed_penalty`)** doğrudan EV hesabına eklenir.
-   - Sonuç: Heuristic taban ajana karşı **el başına -21.03 puan fark** (`40.48` vs `61.51`) ve **1.88× daha yüksek kazanma oranı** (`%16.7` vs `%8.9`).
+| Ajan / Mod | Ort. Skor (↓ iyi) | Kazanma % | Açma % | Karar Süresi |
+|---|---:|---:|---:|---:|
+| **Tekli Düz:** `PlannerAgent v2` (80 CRN) vs 3× `Heuristic` | **40.48** vs 61.51 | **%16.7** vs %8.9 | %78.3 vs %80.6 | 199.5 ms |
+| **Tekli Katlamalı (`150+`):** `Neural-ISMCTS v2` (60 iter, `pv_net_v2.pt`) vs 3× `Heuristic` | 106.10 vs 90.60 | %2.5 vs %5.8 | %57.5 vs %61.7 | 527.5 ms |
+| **Tekli Katlamalı (`150+`):** `PlannerAgent v2` (agresif `118+` 150-kovalama) vs 3× `Heuristic` | 111.78 vs 86.92 | %5.0 vs %10.8 | %55.0 vs %61.7 | 273.8 ms |
 
----
-
-## 4. Ampirik 101 Okey Strateji Bulguları (CRN EV Analizi)
-
-`PlannerAgent v2.1` ile **Resmi Kurallar** ve **Katlamalı + 10× Yedirme Cezası** altında 150'şer el (600 oyuncu-el) simüle edilerek karar anlarındaki beklenen değer (EV) eğilimleri, ayrıca 80'er el (320 oyuncu-el) üzerinde **Counterfactual Okey Testi** ve **1–13 Taş Bazlı Atış Dağılımı** çıkarılmıştır:
-
-| Karar / Metrik | Resmi Kurallar | Katlamalı + 10× Ceza | Pratik Çıkarım |
-|---|---:|---:|---|
-| **Açma Oranı** | ~%80.0 | **%63.5** | Katlamalıda ellerin ~%36'sı açamadan bitiyor; barajı geçme fırsatı nadir. |
-| **101+ Seri Gelince Hemen Açma** | **%100** | **%100** | Kısa tur sayısı (~5 çekiş) yüzünden 1 tur bile beklemek net `-EV`. |
-| **5 Çift Gelince Hemen Açma** | %92.6 | **%94.0** | Sadece elde `≥90` seri puanı **ve** yerde `≥18` taş varsa seri beklenir. |
-| **Açmadan Önce 1–3 Atış Oranı** | %31.1 | **%58.3** | 10× cezada max risk `+10..+30` olduğu için 1–3'ler ilk yakılan taşlardır. |
-| **Açmadan Önce 6–11 Atış Oranı** | %36.8 | **%13.6** | Canlı 6–11 atmak hem `+60..+110` ceza hem rakibe katlamalı açılış riskidir. |
-| **13 Paradoksu (Açmadan Önce)** | %11.0 | **%11.1** | `12-13-1` yasağı yüzünden 13 tek taraflı uç taştır; canlı 8–10'dan güvenlidir. |
-| **Counterfactual Okey Testi** *(Aynı El)* | **`+15.80` EV** (%62.2) | **`+26.01` EV** (%88.9) | Okey'le açabiliyorken harcayıp açmak (`+15.36`), saklayıp beklemekten (`+41.37`) **+26.01 puan** kârlıdır. |
-| **Yandan Taş Alma Kazancı (Açılış)** | `+63.87` EV | **`+60.32` EV** | Açılış için soldan taş almak kör çekişe göre ~60 puan avantaj sağlar. |
-
-### 1'den 13'e Tek Tek Taş Atış Yüzdeleri ve Ortalama ΔEV (60 El / 240 Oyuncu-El)
-
-Aşağıdaki tablo, seçilen en iyi atışa göre (`ΔEV = 0.00` en iyi aday) aday taşların ortalama EV farkını (`Avg ΔEV`, düşük = atması daha iyi / ucuz) ve gerçekleşen atış yüzdelerini gösterir:
-
-| Taş (r) | Resmi: Açmamış % | Resmi: Açmış % | Resmi: Avg ΔEV | House: Açmamış % | House: Açmış % | House: Avg ΔEV |
-|---:|---:|---:|---:|---:|---:|---:|
-| **1** | %12.23 | %1.27 | +7.45 | **%26.11** | %3.11 | +7.94 |
-| **2** | %10.07 | %1.98 | +7.33 | **%19.12** | %4.35 | +7.83 |
-| **3** | %5.40 | %2.27 | +7.39 | **%9.56** | %4.35 | +6.63 |
-| **4** | %4.68 | %5.52 | +6.35 | %5.56 | %4.97 | +6.02 |
-| **5** | %7.37 | %7.37 | +6.99 | %5.71 | %4.66 | +6.58 |
-| **6** | %6.47 | %7.08 | +6.73 | %4.28 | %7.30 | +5.31 |
-| **7** | %4.50 | %8.07 | +5.42 | **%1.85** | %6.68 | +3.87 |
-| **8** | %7.19 | %8.36 | +8.65 | **%2.85** | %8.54 | +4.70 |
-| **9** | %8.99 | %10.76 | +6.95 | **%1.71** | %8.23 | +6.11 |
-| **10** | %9.17 | %11.47 | +7.70 | **%2.43** | %12.42 | +5.72 |
-| **11** | %7.19 | %12.89 | +9.53 | **%2.85** | %13.04 | +6.55 |
-| **12** | %7.55 | %12.75 | +10.13 | %5.71 | %12.58 | +10.38 |
-| **13** | **%9.17** | %10.20 | +10.40 | **%12.27** | %9.78 | +8.61 |
-
-> *Metodoloji Notu: Bu sonuçlar kesin Nash Dengesi değil, `PlannerAgent v2.1`'in CRN (Common Random Numbers) simülasyonlarından elde edilen ampirik EV eğilimleridir.*
+> [!IMPORTANT]
+> **Benchmark'tan Çıkan Kritik Keşif (Katlamalıda 150+ Tuzağı):** `PlannerAgent v2`, Katlamalı masada `118–149` puan varken `150+` (`-202`) kovalamak için 1 tur beklediğinde açılış oranı `%61.7`'den `%55.0`'e düştü ve skoru kötüleşti (`111.78` vs `86.92`). Bunun sebebi Katlamalıda rakibin barajı yükseltip seni kilitleme riskidir. Bu bulgu sonrası `PlannerAgent`'ın kovalama eşiği **Düz 101 için `≥ 128` puan (yerde `≥ 10` taş)**, **Katlamalı için `≥ 138` puan (yerde `≥ 14` taş)** olarak kalibre edildi.
 
 ---
 
-## 5. 101 Okey Matematiksel Strateji El Kitabı (EV & Olasılık Analizi)
+## 4. Ampirik 101 Okey Strateji Bulguları (4 Mod × 480 Oyuncu-El = 1.920 Oyuncu-El)
 
-Bu rehber, 101 Okey'deki kritik karar anlarını (**Resmi Kurallar** ve **Katlamalı + 10× Taş Yedirme Cezası** altında) kapalı-form olasılık ve Beklenen Değer (EV) eşikleriyle modeller.
+`PlannerAgent v2` ile 4 modun her birinde **120'şer el (480 oyuncu-el, toplam 1.920 oyuncu-el)** simüle edilerek karar anlarındaki CRN beklenen değer (EV) eğilimleri çıkarılmıştır:
 
-### 5.1. Oyunun Temel Kısıtı: Kısa Ufuk ve Asimetri
+| Karar / Metrik | Tekli Düz | Tekli Katlamalı | Takımlı (Eşli) Düz | Takımlı (Eşli) Katlamalı |
+|---|---:|---:|---:|---:|
+| **Ortalama Oyuncu Puanı (↓ iyi)** | `+54.44` | `+89.27` | **`+40.36`** | `+66.94` |
+| **Takım Ortalama Puanı (2 kişi)** | — | — | `+80.72` | `+133.89` |
+| **El Açma Oranı** | `%77.9` | `%61.2` | **`%78.5`** | **`%66.5`** (+5.3 puan!) |
+| **El Bitirme Oranı (Masada)** | `%43.3` | `%23.3` | **`%48.3`** | **`%33.3`** (+10.0 puan!) |
+| **`150+` (`-202`) Açılış Oranı** | `%1.04` (5/480) | `%1.67` (8/480) | **`%1.88`** (9/480) | `%1.46` (7/480) |
+| **`118–149` Puan: 150 Kovalama (`+EV` Oranı)** | `%33.3` (ort. `134.4`, **`+37.55` EV**) | `%38.9` (ort. `131.7`, `+21.95` EV) | **`%55.3`** (ort. `130.9`, **`+43.89` EV**) | `%35.1` (ort. `132.5`, `+33.59` EV) |
+| **5 Çift Gelince Hemen Açma** | `%93.0` (40/43) | `%87.2` (34/39) | `%91.1` (41/45) | `%81.8` (27/33) |
+| **Counterfactual Okey (Şimdi Aç vs Bekle)** | **`+6.36` EV** (%50.8) | `-0.54` EV (%44.4) | **`+13.46` EV** (%57.1) | **`+3.49` EV** (%57.1) |
+| **Yandan Alma EV Kazancı (Açılış)** | **`+57.60` EV** | `+52.06` EV | `+46.15` EV | **`+60.23` EV** |
+| **Yandan Alma EV Kazancı (Açıkken)** | `+24.18` EV | `+20.07` EV | `+21.74` EV | `+18.99` EV |
+| **Eş El Silme Tasarrufu (Partner Wipe)** | — | — | `58/120` el (**`88.4` pt**) | `40/120` el (**`84.6` pt**) |
 
-- **Çekiş Ufku (Horizon):** 106 taşın 85'i dağıtılır ($22 + 21 + 21 + 21$). Ortada yalnızca $D = 21$ taş kalır; her oyuncunun el boyunca göreceği maksimum çekiş sayısı:
+*Metodoloji Notu: Bu bulgular kesin Nash Dengesi değil, `PlannerAgent v2`'nin 1.920 oyuncu-eldeki CRN (Common Random Numbers) simülasyonlarından elde edilen ampirik EV eğilimleridir.*
+
+---
+
+## 5. Tek Tek Taş Bazlı (1–13) Atış Yüzdeleri ve Beklenen Değer (ΔEV) Analizi
+
+Aşağıdaki tablo, 1'den 13'e kadar her taşın **açmadan önce** ve **açtıktan sonra** atılma yüzdesini ve o taşı atmak yerine elde tutmanın / yanlış taş atmanın ortalama CRN skor maliyetini (**Ort. ΔEV**, puan) 4 mod boyunca gösterir:
+
+| Taş | Tekli Düz (Açm. / Açık / ΔEV) | Tekli Katl. (Açm. / Açık / ΔEV) | Eşli Düz (Açm. / Açık / ΔEV) | Eşli Katl. (Açm. / Açık / ΔEV) | Matematiksel Rol |
+|---:|---:|---:|---:|---:|---|
+| **1** | `%12.15` / `%1.95` / `+6.76` | `%14.12` / `%0.82` / `+6.17` | **`%14.36`** / `%1.63` / `+7.73` | `%13.90` / `%1.41` / `+5.74` | Açmadan ilk yakılan uç taş; açtıktan sonra en ucuz saklamalık |
+| **2** | `%10.28` / `%1.95` / `+7.32` | `%10.64` / `%1.73` / `+5.45` | `%9.61` / `%2.20` / `+6.80` | `%10.42` / `%2.51` / `+5.78` | 101 katkısı çok düşük; açmadan erken yakılır |
+| **3** | `%6.74` / `%3.25` / `+7.12` | `%6.55` / `%3.12` / `+6.12` | `%6.77` / `%2.77` / `+7.41` | `%5.62` / `%3.14` / `+6.95` | 6 kombinasyonlu iç taş; düşük 101 katkısı |
+| **4** | `%6.21` / `%3.39` / `+6.61` | `%5.93` / `%4.85` / `+6.19` | `%6.77` / `%4.04` / `+6.80` | `%6.06` / `%4.08` / `+5.88` | Düşük–orta değer; seri bağlantısı yoksa yakılır |
+| **5** | `%6.03` / `%4.69` / `+7.03` | `%5.39` / `%5.84` / `+5.82` | `%5.95` / `%4.96` / `+6.78` | `%6.13` / `%6.04` / `+5.87` | Orta merkezilik: rakibe seri bağlama riski yükselir |
+| **6** | `%6.29` / `%6.78` / `+6.45` | `%6.07` / `%7.07` / `+6.13` | `%6.04` / `%6.17` / `+6.54` | `%6.36` / `%8.16` / `+5.92` | Merkez taş — 6 kombinasyon |
+| **7** | `%6.47` / `%8.37` / `+5.16` | `%5.46` / `%10.03` / `+5.51` | `%6.31` / `%8.51` / `+6.66` | `%5.99` / `%9.02` / `+6.55` | Merkez taş — yüksek per esnekliği |
+| **8** | `%5.67` / `%8.73` / `+7.39` | `%6.14` / `%10.61` / `+5.25` | `%6.22` / `%9.65` / `+6.87` | `%6.87` / `%9.80` / `+6.75` | Hem 101 hem rakibe yedirme eşiği |
+| **9** | `%7.98` / `%10.89` / `+7.70` | `%6.89` / `%11.10` / `+6.09` | `%6.04` / `%10.35` / `+7.78` | `%6.50` / `%9.65` / `+6.29` | Açmadan korunur; açtıktan sonra hızla elden çıkarılır |
+| **10** | `%6.21` / `%11.26` / `+8.79` | `%7.16` / `%10.86` / `+6.42` | `%7.23` / `%11.91` / `+8.41` | `%7.39` / `%10.20` / `+7.58` | 101 ve 150 motoru; açtıktan sonra ağır yük |
+| **11** | `%7.36` / **`%14.72`** / `+7.80` | `%8.46` / **`%12.34`** / `+7.81` | `%7.23` / `%12.27` / `+9.79` | `%7.76` / **`%12.08`** / `+8.46` | 6 kombinasyon + yüksek puan; açtıktan sonra 1 numaralı yük |
+| **12** | `%9.13` / `%12.63` / `+9.57` | `%7.91` / `%10.94` / `+8.53` | `%8.23` / **`%13.55`** / **`+10.63`** | `%8.28` / **`%12.08`** / `+8.34` | Uca yakın (5 kombinasyon); izole kalırsa açtıktan sonra ilk atılır |
+| **13** | `%9.49` / `%11.40` / `+9.27` | `%9.28` / `%10.69` / `+7.71` | `%9.24` / `%11.99` / `+8.64` | `%8.72` / `%11.84` / **`+9.30`** | **13 Paradoksu:** 4 kombinasyonlu tek taraflı uç taş; izole 13 atmak 9–11'den güvenli |
+
+> **Önemli Gözlem — Açmadan Önce vs Açtıktan Sonra Tam Tersine Dönen Eğri:**
+> - **Açmadan önce:** `1–2` taşları toplam atışların **`%22.4 – %24.8`**'ini oluştururken `5–8` taşları yalnızca `%23–25` civarında kalır (101/150 barajına ulaşmak için yüksek ve orta-yüksek bağlantılar korunur).
+> - **Açtıktan sonra:** 10× taş yedirme cezası kalktığı için strateji **%100 tersine döner**: `10–13` taşları toplam atışların **`%44.8 – %50.0`**'ini oluşturur; `1–2` taşları ise sadece **`%2.5 – %3.9`** atılır! Açtıktan sonra elde yüksek ölü taş (`10–13`) tutup düşük taş (`1–4`) atmak el sonu cezasını doğrudan şişirir.
+
+---
+
+## 6. 101 Okey Matematiksel Strateji El Kitabı (EV & Olasılık Teoremleri)
+
+### 6.1. Oyunun Temel Kısıtı: Kısa Ufuk ve Ödeme Asimetrisi
+- **Çekiş Ufku:** 106 taşın 85'i dağıtılır ($22+21+21+21$). Ortada yalnızca $D = 21$ taş kalır; her oyuncunun el boyunca göreceği maksimum çekiş sayısı:
 
 $$k = \left\lfloor \frac{D}{4} \right\rfloor \approx 5 \text{ çekiş}$$
 
-- **Ödeme Asimetrisi:** El açamamanın cezası $+202$, açıp elinde taş kalmasının tipik maliyeti $+25$ ile $+55$, bitmenin ödülü $-101$ (Elden/Okeyle $-202$). Kısa ufuk + ağır $+202$ cezası, 101 Okey'i uzun vadeli kurulum oyunundan ziyade **hasar kontrolü (damage control)** oyununa dönüştürür.
+- **Ödeme Asimetrisi:** El açamamanın cezası $+202$, açıp elde taş kalmasının tipik maliyeti $+25 \text{ ile } +55$, bitmenin ödülü $-101$ (Elden/Okeyle $-202$), **`150+` açılışın ödülü `-202`**'dir.
 
-### 5.2. Teorem 1: 10× Ceza Kuralında "%10 Sınırı"
+---
 
-Sağındaki oyuncu senin attığın $r \in \{1..13\}$ değerli taşı alıp açar veya işlerse $10r$ ceza yediğin kuralda, elini açmışken o taşı elde tutup el sonu yazmakla atmak arasındaki başabaş noktası taşın değerinden ($r$) bağımsızdır.
+### 6.2. Teorem 1: `150+` Açılış Bonusu (`-202`) Kovalama Eşitliği (Düz vs Katlamalı)
+Elinde $S \in [120, 149]$ puanlık açılabilir bir el varken **şimdi açmak** ile **1 tur bekleyip `150+` (`-202`) kovalamak** arasındaki EV farkı:
+- $p_{150}$: 1 çekişte elin $150+$ puana çıkma olasılığı,
+- $q_{\text{kilit}}$: Katlamalıda rakibin senden önce $S$'den yüksek açıp seni kilitleme olasılığı,
+- $q_{\text{bit}}$: Bir rakibin o turda bitme olasılığı (açık rakip $\le 3$ taşsa yüksektir).
 
-- **Seri açmışsan:** Elde tutmanın tavan maliyeti $r$, atmanın beklenen ceza maliyeti $10r \cdot p$ ($p$: sağındaki oyuncunun o taşı alma olasılığı):
+Beklemenin kârlı olma şartı:
 
-$$10r \cdot p > r \implies p > 0.10 \text{ (\%10)}$$
+$$p_{150} \cdot (-202) + (1 - p_{150}) \cdot \Big( (q_{\text{kilit}} + q_{\text{bit}}) \cdot (202 - D_{\text{açık}}) \Big) < 0$$
 
-- **Çift açmışsan:** Elde tutmanın tavan maliyeti $2r$ olduğundan sınır ikiye katlanır:
+- **Düz 101'de ($q_{\text{kilit}} = 0$):** Baraj asla `101`'in üstüne çıkmaz! Eğer masada bitmeye yakın açık rakip yoksa ($q_{\text{bit}} \approx 0$), **`130+` puanlık bir elde 1 tur beklemek sadece $p_{150} \ge %10–15$ ihtimalle bile net `+37` ile `+44` puan `+EV`** üretir (özellikle Eşli Düz'de `%55.3` oranla beklemek kârlıdır).
+- **Katlamalıda ($q_{\text{kilit}} > 0$):** Rakibin senden yüksek açıp seni `+202`'ye kilitleme riski devreye girer. Bu yüzden Katlamalıda **`138` puanın altında `150` kovalamak `-EV`'dir**; yalnızca `≥ 138` puan, yerde `≥ 14` taş ve yüksek out sayısı varken 1 tur beklenmelidir.
 
-$$10r \cdot p > 2r \implies p > 0.20 \text{ (\%20)}$$
+---
 
-> **Kural:** Elini seri açtıktan sonra, sağındaki oyuncunun alma ihtimali **%10'u geçen** hiçbir canlı taşı (özellikle 9–12) atma; elinde tutup el sonu $r$ puan yazmak matematiksel olarak daha ucuzdur.
+### 6.3. Teorem 2: Asimetrik Eşli Katlamalı Baraj & Eş El Silme (*Partner Wipe*) Etkisi
+Takımlı (Eşli) modda iki kural oyunun matematiğini kökten değiştirir:
+1. **Asimetrik Baraj (Sadece Rakipler Yükselir):** Eşin `140` açtığında senin barajın hâlâ **`101`** kalır, iki rakip ise **`141`** açmak zorunda kalır. Bu tek kural, Katlamalıda el açma oranını **`%61.2 → %66.5`**'e, bitirme oranını ise **`%23.3 → %33.3`**'e sıçratır!
+   - **Taktik Sonuç:** Eşli Katlamalıda ilk yüksek açılış (`125–145` puan) **tekli oyundakinden iki kat değerlidir**; çünkü eşine sıfır zarar vererek iki rakibi birden kilitler!
+2. **Eş El Silme (*Partner Hand-Wipe*):** Bir oyuncu bittiğinde eşinin elindeki tüm taş cezası (`0` puan) silinir. Simülasyonlarımızda biten ellerde eşin elinden ortalama **`88.4` puan (Eşli Düz)** ve **`84.6` puan (Eşli Katlamalı)** silinmiştir!
+   - **Taktik Sonuç:** Eşin açmamış bile olsa (`+202` riski altında), senin bitmeye yakın olman (`≤ 3` taş) takımına tek hamlede **$-101$ (senin bitişin) $- 202$ (eşin silinen cezası) $= -303$ puanlık** devasa bir salınım kazandırır. Eşli oyunda **hız ve bitiş**, tekli oyundan çok daha değerlidir!
 
-### 5.3. Teorem 2: Taş Bağlanabilirliği ve "13 Paradoksu"
+---
 
-Herhangi bir taşın rakip elinde bir 3'lü per (seri veya grup) tamamlama esnekliği, katılabileceği farklı 3'lü kombinasyon sayısıyla doğru orantılıdır:
+### 6.4. Teorem 3: Taş Bağlanabilirliği ve "13 Paradoksu"
+`12-13-1` yasağı yüzünden bir taşın rakip elinde 3'lü per tamamlama kombinasyon sayısı:
+- **Grup (Set):** Her sayı için $\binom{3}{2} = 3$ farklı 3'lü grup.
+- **Seri (Run):**
+  - **`1` ve `13` (Uç taşlar):** Yalnızca **1 seri** (`1-2-3` veya `11-12-13`) → **Toplam 4 kombinasyon**.
+  - **`2` ve `12`:** **2 seri** → **Toplam 5 kombinasyon**.
+  - **`3–11` (İç taşlar):** **3 seri** → **Toplam 6 kombinasyon**.
 
-- **Grup (Set) esnekliği:** Her sayı için diğer 3 renkten $\binom{3}{2} = 3$ farklı 3'lü grup vardır.
-- **Seri (Run) esnekliği (`12-13-1` yasak):**
-  - **1 ve 13 (Uç taşlar):** Yalnızca 1 seri (`1-2-3` veya `11-12-13`) $\rightarrow$ **Toplam 4 kombinasyon**.
-  - **2 ve 12:** 2 seri $\rightarrow$ **Toplam 5 kombinasyon**.
-  - **3–11 (İç taşlar):** 3 seri $\rightarrow$ **Toplam 6 kombinasyon**.
+**Sonuç:** 10× taş yedirme cezası olmadığı için açtıktan sonra izole bir `13` atmak, hem elden en büyük puan yükünü (`-13` puan) indirir hem de yalnızca 4 kombinasyonla rakibe en az seri bağlantısı veren yüksek taştır! Buna karşılık `5–9` arası canlı iç taşlar (6 kombinasyon) sağındaki rakibe seri/per bağlatma ihtimali en yüksek taşlardır.
 
-$$\text{10× Ceza Tehlike İndeksi} = (\text{Toplam 3'lü Kombinasyon}) \times (10r)$$
+---
 
-| Taş Değeri ($r$) | 3'lü Kombinasyon | Max Ceza ($10r$) | Tehlike İndeksi | Karar Sınıfı |
-|---:|---:|---:|---:|---|
-| **1** | 4 | +10 | **40** | En güvenli yakmalık |
-| **2** | 5 | +20 | **100** | Güvenli yakmalık |
-| **3** | 6 | +30 | **180** | Düşük risk |
-| **4** | 6 | +40 | **240** | Düşük–orta risk |
-| **5** | 6 | +50 | **300** | Orta risk |
-| **6** | 6 | +60 | **360** | Orta risk |
-| **7** | 6 | +70 | **420** | Orta–yüksek risk |
-| **8** | 6 | +80 | **480** | Yüksek risk |
-| **13** | **4** | +130 | **520** | **13 Paradoksu:** 9–12'den güvenli |
-| **9** | 6 | +90 | **540** | Çok tehlikeli |
-| **10** | 6 | +100 | **600** | Çok tehlikeli |
-| **12** | 5 | +120 | **600** | Çok tehlikeli |
-| **11** | **6** | +110 | **660** | **Oyunun en zehirli taşı** |
-
-> **Sonuç:** `12-13-1` yasağı `13`'ün seri esnekliğini üçte birine düşürür. Canlı (komşuları çıkmamış) bir `9, 10, 11` veya `12` atmak, izole bir `13` atmaktan matematiksel olarak daha yüksek beklenen ceza taşır.
-
-### 5.4. Teorem 3: Hipergeometrik "Out" Tablosu (Çift mi, Seri mi?)
-
-Kapalı (görünmeyen) $U$ taş içinden seni 101'e (veya baraja) ulaştıracak $m$ tane "out" taş varsa, kalan $k$ çekişte bunlardan en az birini çekme olasılığın kesin olarak:
+### 6.5. Teorem 4: Hipergeometrik "Out" Tablosu & 5 Çift Pivotu
+Kapalı $U$ taş içinden seni açılışa ulaştıracak $m$ tane *out* taş varsa, kalan $k$ çekişte en az birini çekme olasılığı:
 
 $$P(\text{seri}) = 1 - \frac{\binom{U - m}{k}}{\binom{U}{k}}$$
 
 | Kalan Çekiş ($k$) | Kapalı Taş ($U$) | $m=2$ Out | $m=4$ Out | $m=6$ Out | $m=8$ Out |
-|---|---:|---:|---:|---:|---:|
-| **$k=5$ (Oyun başı)** | 75 | %13.0 | %24.6 | %34.9 | %44.0 |
-| **$k=3$ (Orta oyun)** | 65 | %9.1 | %17.6 | %25.6 | %33.0 |
-| **$k=1$ (Son tur)** | 55 | %3.6 | %7.3 | %10.9 | %14.5 |
+|---:|---:|---:|---:|---:|---:|
+| $k=5$ (Oyun başı) | 75 | `%13.0` | `%24.6` | `%34.9` | `%44.0` |
+| $k=3$ (Orta oyun) | 65 | `%9.1` | `%17.6` | `%25.6` | `%33.0` |
+| $k=1$ (Son tur) | 55 | `%3.6` | `%7.3` | `%10.9` | `%14.5` |
 
-#### 5 Çift Varken Seri Bekleme Şartı
-Çift açtığında elinde kalacak puan $D_{\text{çift}}$ (el sonu ceza $2D_{\text{çift}}$), seri açarsan kalacak puan $D_{\text{seri}}$ olsun. Seri beklemenin Çift açmaktan kârlı olması için gereken minimum olasılık:
+**5 Çift Varken Seri Bekleme Şartı:** Çift açtığında elinde kalacak puan $D_{\text{çift}}$ (el sonu ceza $2 D_{\text{çift}}$), seri açarsan kalacak puan $D_{\text{seri}}$ olsun:
 
-$$P(\text{seri}) \cdot D_{\text{seri}} + (1 - P(\text{seri})) \cdot 202 < 2D_{\text{çift}} \implies P_{\min} = \frac{202 - 2D_{\text{çift}}}{202 - D_{\text{seri}}}$$
+$$P(\text{seri}) \cdot D_{\text{seri}} + \big(1 - P(\text{seri})\big) \cdot 202 < 2 D_{\text{çift}} \implies P_{\min} = \frac{202 - 2 D_{\text{çift}}}{202 - D_{\text{seri}}}$$
 
-- **Sayısal Örnek:** $D_{\text{çift}} = 45$ ($2D_{\text{çift}} = 90$) ve $D_{\text{seri}} = 35$ ise:
-
-$$P_{\min} = \frac{202 - 90}{202 - 35} = \%67.1$$
-
-Oyun başında ($k=5$) 8 tane out taşın olsa bile seri yakalama ihtimalin yalnızca **%44.0**'tür ($44.0 < 67.1$). Bu nedenle 5 çift geldiğinde seri beklemek, yalnızca elin $2D_{\text{çift}} > 130$ civarında çok ağır ve $k=5$ (ilk tur) iken haklı çıkabilir; diğer neredeyse tüm durumlarda anında Çift açmak zorunlu $+EV$'dir.
-
-### 5.5. Teorem 4: 101'i Bulunca 1 Tur Bekleme Eşiği (Elden / Bloke)
-
-Şu an elinde $D$ deadwood bırakarak açabiliyorsun. 1 tur bekleyip Elden bitme ($-202$) kovalamak için gereken minimum bitme olasılığı ($p_{\text{kilit}}$: o 1 tur içinde elin bitmesi veya katlamalı barajının seni kilitlemesi olasılığı):
-
-$$p_{\text{bit}} > \frac{p_{\text{kilit}} \cdot (202 - D)}{202 + D + p_{\text{kilit}} \cdot (202 - D)}$$
-
-$D = 30$ ve katlamalıda kilitlenme/bitme riski yalnızca $p_{\text{kilit}} = 0.20$ iken:
-
-$$p_{\text{bit}} > \frac{0.20 \cdot 172}{232 + 34.4} \approx \%12.9$$
-
-Tek çekişte ($U \approx 75$) %12.9 bitme olasılığı için seni doğrudan elden bitirecek $\ge 10$ farklı out gerekir. 21 taşlık açılmamış elde bu pratikte oluşmadığından, barajı bulduğun an beklemeden açmak kesin optimaldir.
-
-### 5.6. Teorem 5: Okey (Joker) Saklama vs. Harcama Koşulu
-
-- **Henüz açmamışken:** Okey'i harcayıp açmak seni $+202$ riskinden kurtarır; Teorem 4 gereği açılış sağlayan Okey'i elinde tutmak neredeyse her zaman ağır $-EV$'dir (Counterfactual testte **+15.80** / **+26.01 EV** kaybı).
-- **Zaten açmışken (Okeyle Bitme Kovalamak):** Okeyle bitmek sana normal bitmeye göre ekstra $-101$ bonus verir; ancak elinde Okey varken başka biri bitirirse (veya taşlar biterse) Okey elinde kaldığı için $+101$ ek ceza yersin. Kazanç ve ceza simetrik olduğundan karar kuralı nettir:
-
-$$P(\text{Okeyle bitmem}) > P(\text{El bitmeden Okey'le yakalanmam})$$
-
-Masada 2–3 taşı kalmış açmış bir rakip varsa veya yerde $\le 8$ taş ($k \le 2$) kaldıysa, Okey'i saklamayı bırakıp işlek/per olarak harcamak $+EV$'dir.
-
-### 5.7. Masada Tek Bakışta Karar Özeti
-
-1. **Barajı bulduğun an aç:** Tek tur beklemenin başabaş şartı (%12+ tek çekişte elden bitme) pratikte sağlanmaz.
-2. **5 Çift = İniş:** İlk turda $\ge 90$ seri puanın ve çok yüksek çift cezan ($2D_{\text{çift}} > 130$) yoksa seri bekleme.
-3. **Açmadan önce yakılacaklar:** Önce `1–3`, sonra komşusu çıkmış ölü taşlar, sonra izole `13`. Canlı `9–11`'ler en son atılır.
-4. **Açtıktan sonra "%10 Kuralı":** Sağındaki oyuncunun alma ihtimali **%10**'u geçen (Seri) veya **%20**'yi geçen (Çift) hiçbir taşı atma; elinde tut.
-5. **Okey egosu yapma:** Açılışa yarıyorsa anında harca; açmışsan da yalnızca rakiplerden önce bitme şansın **%50**'nin üzerindeyken sakla.
+- **Ampirik Doğrulama:** 4 modun tamamında `5` çift geldiğinde **`%81.8 – %93.0`** oranında **hemen çift açılmıştır**. Sadece elde `≥ 85–95` seri puanı **ve** yerde `≥ 17–19` taş varsa 1 tur seri beklenir.
 
 ---
 
-## 6. Kurulum ve Çalıştırma
+### 6.6. Teorem 5: Counterfactual Okey Teoremi (Harca ve Aç vs Sakla ve Bekle)
+Aynı elde, Okey'i harcayarak şu an açabilmek (**Aksiyon A**) ile Okey'i elde tutup 1 tur beklemek (**Aksiyon B**) arasında yapılan kontrollü counterfactual CRN testi:
+- **Tekli Düz (`n=65`):** Şimdi Aç `+15.46` vs Bekle `+21.83` → **`+6.36` puan avantaj**.
+- **Takımlı Düz (`n=49`):** Şimdi Aç `+9.17` vs Bekle `+22.63` → **`+13.46` puan avantaj** (Eşli oyunda erken açıp bitmeye koşmak eşinin elini de sildiği için Okey'i harcamak çok daha kârlı!).
+- **Takımlı Katlamalı (`n=56`):** Şimdi Aç `+7.38` vs Bekle `+10.87` → **`+3.49` puan avantaj**.
+- **Tekli Katlamalı (`n=54`):** Şimdi Aç `+10.14` vs Bekle `+9.59` → **`-0.54` puan** (neredeyse başabaş; çünkü Okey ile 1 tur daha bekleyip `150+` (`-202`) açma ihtimali Katlamalıda küçük bir fark yaratır).
 
-### Testlerin Çalıştırılması
-Tüm kural, çözücü, ajan ve ML testlerini çalıştırmak için:
+---
+
+### 6.7. Teorem 6: `1-2-3` Serisini Bozmak vs Yana İzole `12–13` Atmak
+10× taş yedirme cezası olmayan yeni kurallarda, "sağdaki rakibe `12` veya `13` gitmesin diye elimdeki `1-2-3` serisini bozup `1` atayım mı?" sorusunun kapalı-form EV analizi **el açma durumuna göre** ikiye ayrılır:
+
+- **Elini Açtıktan Sonra (`Opened`):**
+  - `1-2-3` serisi masaya inebilir (0 el cezası, bitmeye 3 taş daha yakın). Seriyi bozup `1` atarsan elde `2 + 3 + 13 = 18` puan (veya `12` ile `17` puan) kalır.
+  - Doğrudan yedirme cezası `0` olduğundan, izole `13` (yalnızca 4 kombinasyonlu uç taş, $p_{\text{al}} \approx \%6\text{–}10$) atmak yerine seriyi bozmak **kesin `-13` ile `-18` puan net `-EV`** kaybettirir. **Açtıktan sonra seri bozulmaz; izole `12–13` atılır.**
+
+- **Elini Açmadan Önce (`Unopened`):**
+  - **Durum 1 — `12` veya `13` tamamen izole (bağlantısız) ise:** Sırf rakibe gitmesin diye hazır `1-2-3` serisini bozmak yine **`-EV`**'dir. `13` tek taraflı uç taştır; rakibin onu alıp açma ihtimali düşük, senin hazır 3'lünü bozup elinde ölü `+13` taşımanın maliyeti yüksektir. **İstisna:** Son 1–2 turda sağındaki açık olmayan rakibin tek yüksek taşla açacağını (ör. sürekli düşük taş yakıp yüksek biriktirdiğini) okuyorsan savunma amaçlı `12–13` kesilebilir.
+  - **Durum 2 — `12–13` bağlantılıysa (ör. `12-13` ikilisi veya iki farklı `12`):** `1-2-3`'ün 101 katkısı yalnızca `6` puandır; `11-12-13` veya `12-12-12` perinin katkısı **`36` puandır**. Elini `101`/`150`'ye ulaştırmak için `1-2-3` serisinden `1`'i feda etmek (sadece rakibe vermemek için değil, kendi `36` puanlık perini kurmak için) net **`+EV`**'dir!
+
+---
+
+### 6.8. Özet Altın Kurallar (Nasıl Oynanmalı, Nelere Dikkat Edilmeli?)
+1. **101 Açılış & `150+` (`-202`) Disiplini:**
+   - **Düz 101'de:** `101–127` puan varsa hemen aç. **`128–149` puan** varsa ve yerde `≥ 10` taş kalmışsa (bitmeye yakın rakip yoksa) **`150+` (`-202`) için 1 tur bekle** (`+37` ile `+44` EV!).
+   - **Katlamalıda:** `101–137` puan arası bekleme, **hemen aç** (yoksa rakip barajı yükseltip seni `+202`'ye kilitler!). Yalnızca **`≥ 138` puan ve yerde `≥ 14` taş** varken 1 tur 150 kovala.
+2. **Takımlı (Eşli) Modda Altın Taktikler:**
+   - **Eşli Katlamalıda yüksek açılış (`125–145`) silah gibidir:** Eşin yine `101` açabilir ama iki rakip birden kilitlenir.
+   - **Bitme yarışı her şeyden önemlidir:** Bitirdiğinde eşinin elinden ortalama **`85–88` puan** (açmadıysa `202` puan!) silinir. Okey'i saklayıp fantazi yapmak yerine harcayıp aç ve bitmeye koş (`+13.46` EV).
+3. **Taş Atma Sırası (Açmadan Önce vs Açtıktan Sonra):**
+   - **Açmadan önce:** Önce bağlantısız **`1–3`**'leri yak (`101/150` katkıları yok). Yüksek (`9–13`) taşların bağlantılılarını koru.
+   - **Açtıktan sonra:** Taş yedirme cezası olmadığı için **hemen en yüksek ölü taşları (`13, 12, 11, 10`) boşalt** (toplam atışların ~%48'i); **`1–3`**'leri elde tut. Eşit değerde iki taş varsa canlı merkez taş (`5–9`) yerine uç taş (`13, 12`) at.
+4. **Yandan Taş Alma (`TAKE_DISCARD`):**
+   - Açılış için soldan taş almak kör çekişe göre **`+46` ile `+60` puan EV** kazandırır — neredeyse her zaman al.
+   - Açtıktan sonra işlek/per için soldan taş almak **`+19` ile `+24` puan EV** kazandırır — hızla el boşalt.
+5. **5 Çift Geldiğinde:** Yerde `≥ 18` taş ve elinde `≥ 90` seri puanı yoksa bekleme; **hemen çift aç**.
+
+---
+
+## 7. Kurulum ve Çalıştırma
+
+### Gereksinimler
 ```bash
-pytest -v
+pip install numpy torch fastapi uvicorn pydantic pytest
 ```
-*(Mevcut tüm 30 birim testi başarıyla geçmektedir.)*
 
-### Web Arayüzünü Başlatma (Oyna veya Botları İzle)
-`PlannerAgent` veya `HeuristicAgent` botlarına karşı oynamak ya da 4 botu **Spectator Mode**'da (oynat/duraklat/hız ayarı ve "Rakiplerin Ellerini Göster" seçeneği ile) izlemek için:
+### Testleri Çalıştırma (`32/32` birim testi)
 ```bash
-uvicorn web.server:app --reload --port 8000
+pytest -q
 ```
-Tarayıcıdan **`http://127.0.0.1:8000`** adresine gidin. Üst menüden **Katlamalı** veya **House (Katlamalı + 10× Feed)** modlarını açıp kapatabilirsiniz.
 
-### Benchmark ve Strateji Analizi Komutları
+### Web Arayüzünü Başlatma (Oyna & Seyret — Tekli/Eşli, Düz/Katlamalı)
 ```bash
-# 1 PlannerAgent v2 vs 3 HeuristicAgent (60 el)
-python benchmark.py --agent planner --rounds 60
+python -m uvicorn web.server:app --host 127.0.0.1 --port 8000
+```
+Tarayıcıda `http://127.0.0.1:8000` adresini açarak `PlannerAgent v2` veya `HeuristicAgent` ile oynayabilir ya da 4 botu **Eşli / Katlamalı** modlarda canlı izleyebilirsiniz.
 
-# 2 PlannerAgent v2 vs 2 PlannerAgent v1
-python benchmark.py --agent v2_vs_v1 --rounds 40
+### Komut Satırı Eğitim, Turnuva ve Strateji Analizi
+```bash
+# 4 modda PolicyValueNet v2 CUDA eğitimi
+python -m ml.train_supervised --games 2400 --epochs 18 --out checkpoints/pv_net_v2.pt
 
-# House Rules (Katlamalı + 10x Yedirme Cezası) Strateji Raporu
-python analyze_strategy.py --rounds 150 --katlamali --feed-penalty-mult 10
+# PlannerAgent v2 vs 3x Heuristic turnuvası
+python benchmark.py --agent planner --rounds 60 --rollouts 80 --katlamali
+
+# Strateji & EV analizi (Tekli/Eşli × Düz/Katlamalı)
+python analyze_strategy.py --rounds 120 --scenarios 40
+python analyze_strategy.py --rounds 120 --scenarios 40 --katlamali
+python analyze_strategy.py --rounds 120 --scenarios 40 --team-mode
+python analyze_strategy.py --rounds 120 --scenarios 40 --katlamali --team-mode
 ```

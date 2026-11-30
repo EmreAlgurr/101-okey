@@ -32,17 +32,30 @@ def generate_dataset(
     num_games: int,
     seed: int = 42,
     katlamali: bool = False,
+    team_mode: bool = False,
+    mixed_modes: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Play `num_games` headless 4x Heuristic games and collect training samples."""
+    """Play `num_games` headless 4x Heuristic games and collect training samples.
+
+    When `mixed_modes=True`, rotates evenly across all 4 rule configurations:
+    (Solo Düz, Solo Katlamalı, Team Düz, Team Katlamalı) with 150+ (-202) bonus.
+    """
     states_list: list[np.ndarray] = []
     masks_list: list[np.ndarray] = []
     actions_list: list[int] = []
     values_list: list[float] = []
 
-    config = GameConfig(katlamali=katlamali)
+    mode_configs = [
+        GameConfig(katlamali=False, team_mode=False),
+        GameConfig(katlamali=True, team_mode=False),
+        GameConfig(katlamali=False, team_mode=True),
+        GameConfig(katlamali=True, team_mode=True),
+    ]
+    fixed_config = GameConfig(katlamali=katlamali, team_mode=team_mode)
     t0 = time.perf_counter()
 
     for g in range(num_games):
+        config = mode_configs[g % 4] if mixed_modes else fixed_config
         engine = Okey101Engine(config=config)
         engine.reset(seed=seed + g, starting_player=g % NUM_PLAYERS)
         agents = [HeuristicAgent(seed=seed + g * 13 + p) for p in range(NUM_PLAYERS)]
@@ -65,7 +78,15 @@ def generate_dataset(
             engine.step(chosen)
 
         assert engine.round_scores is not None
-        norm_scores = [normalize_score(s) for s in engine.round_scores]
+        if config.team_mode and engine.team_scores is not None:
+            # In team mode, value target reflects normalized team score per player
+            norm_scores = [
+                normalize_score(engine.team_scores[p % 2] / 2.0)
+                for p in range(NUM_PLAYERS)
+            ]
+        else:
+            norm_scores = [normalize_score(s) for s in engine.round_scores]
+
         for s_vec, mask, a_idx, p in round_records:
             states_list.append(s_vec)
             masks_list.append(mask)
@@ -89,13 +110,15 @@ def generate_dataset(
 
 
 def train_supervised(
-    num_games: int = 2000,
-    epochs: int = 15,
+    num_games: int = 2400,
+    epochs: int = 18,
     batch_size: int = 256,
     lr: float = 1e-3,
-    checkpoint_path: str = "checkpoints/pv_net_v1.pt",
+    checkpoint_path: str = "checkpoints/pv_net_v2.pt",
     seed: int = 42,
     katlamali: bool = False,
+    team_mode: bool = False,
+    mixed_modes: bool = True,
 ) -> PolicyValueNet:
     """Generate heuristic games and train PolicyValueNet with supervised warm-start."""
     torch.manual_seed(seed)
@@ -103,10 +126,15 @@ def train_supervised(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training PolicyValueNet on device: {device}", flush=True)
-    print(f"Generating {num_games} headless 4x Heuristic games...", flush=True)
+    mode_desc = "all 4 modes (Solo/Team x Düz/Katlamalı)" if mixed_modes else f"katlamali={katlamali}, team_mode={team_mode}"
+    print(f"Generating {num_games} headless 4x Heuristic games [{mode_desc}]...", flush=True)
 
     states, masks, actions, values = generate_dataset(
-        num_games=num_games, seed=seed, katlamali=katlamali
+        num_games=num_games,
+        seed=seed,
+        katlamali=katlamali,
+        team_mode=team_mode,
+        mixed_modes=mixed_modes,
     )
     n_samples = len(states)
     perm = np.random.permutation(n_samples)
@@ -235,15 +263,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Supervised warm-start training for 101 Okey PolicyValueNet."
     )
-    parser.add_argument("--games", type=int, default=2000, help="Number of heuristic games.")
-    parser.add_argument("--epochs", type=int, default=15, help="Training epochs.")
+    parser.add_argument("--games", type=int, default=2400, help="Number of heuristic games.")
+    parser.add_argument("--epochs", type=int, default=18, help="Training epochs.")
     parser.add_argument("--batch-size", type=int, default=256, help="Mini-batch size.")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate.")
     parser.add_argument(
-        "--out", type=str, default="checkpoints/pv_net_v1.pt", help="Output checkpoint path."
+        "--out", type=str, default="checkpoints/pv_net_v2.pt", help="Output checkpoint path."
     )
     parser.add_argument("--seed", type=int, default=42, help="Random seed.")
-    parser.add_argument("--katlamali", action="store_true", help="Use katlamali rules.")
+    parser.add_argument("--katlamali", action="store_true", help="Use katlamali rules (with --single-mode).")
+    parser.add_argument("--team-mode", action="store_true", help="Use team mode (with --single-mode).")
+    parser.add_argument("--single-mode", action="store_true", help="Train on a single rule mode instead of all 4.")
     args = parser.parse_args()
 
     train_supervised(
@@ -254,6 +284,8 @@ def main() -> None:
         checkpoint_path=args.out,
         seed=args.seed,
         katlamali=args.katlamali,
+        team_mode=args.team_mode,
+        mixed_modes=not args.single_mode,
     )
 
 

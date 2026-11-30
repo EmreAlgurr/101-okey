@@ -88,7 +88,7 @@ class GameSession:
         self.mode: Literal["play", "spectator"] = "play"
         self.bot_type: Literal["planner", "heuristic"] = "planner"
         self.katlamali: bool = False
-        self.feed_penalty_multiplier: int = 0
+        self.team_mode: bool = False
         self.reveal_hands: bool = False
         self.round_number: int = 1
         self.cumulative_scores: list[int] = [0] * NUM_PLAYERS
@@ -129,14 +129,14 @@ class GameSession:
         mode: Literal["play", "spectator"] = "play",
         bot_type: Literal["planner", "heuristic"] = "planner",
         katlamali: bool = False,
-        feed_penalty_multiplier: int = 0,
+        team_mode: bool = False,
         reset_match: bool = True,
         seed: Optional[int] = None,
     ) -> None:
         self.mode = mode
         self.bot_type = bot_type
         self.katlamali = katlamali
-        self.feed_penalty_multiplier = feed_penalty_multiplier
+        self.team_mode = team_mode
         if reset_match:
             self.round_number = 1
             self.cumulative_scores = [0] * NUM_PLAYERS
@@ -150,7 +150,7 @@ class GameSession:
         self.engine = Okey101Engine(
             config=GameConfig(
                 katlamali=katlamali,
-                feed_penalty_multiplier=feed_penalty_multiplier,
+                team_mode=team_mode,
             )
         )
         self.engine.reset(seed=actual_seed, starting_player=starting_player)
@@ -159,8 +159,10 @@ class GameSession:
         self._round_scored = False
 
         spec = self.engine.joker_spec
+        mode_tag = "Eşli" if team_mode else "Tekli"
+        kat_tag = "Katlamalı" if katlamali else "Düz"
         self._log(
-            f"Round {self.round_number} started. Indicator: {_tile_short(spec.indicator, spec)} → "
+            f"Round {self.round_number} ({mode_tag} {kat_tag}) started. Indicator: {_tile_short(spec.indicator, spec)} → "
             f"Joker: ★{spec.joker_color.short}{spec.joker_number}. "
             f"{self._seat_name(starting_player)} starts with 22 tiles.",
             kind="system",
@@ -175,18 +177,14 @@ class GameSession:
         elif at == ActionType.TAKE_DISCARD:
             t = res_info.get("taken_tile")
             lbl = _tile_short(t, spec) if isinstance(t, Tile) else "tile"
-            fp_amt = res_info.get("feed_penalty_amount")
-            fp_plr = res_info.get("feed_penalty_player")
-            if fp_amt and isinstance(fp_plr, int):
-                self._log(
-                    f"{name} took discard {lbl} ({self._seat_name(fp_plr)} +{fp_amt} feed penalty!).",
-                    kind="penalty",
-                )
-            else:
-                self._log(f"{name} took discard {lbl}.", kind="tactical")
+            self._log(f"{name} took discard {lbl}.", kind="tactical")
         elif at == ActionType.OPEN_SERIES:
             pts = res_info.get("opened_points", sum(m.points for m in action.melds))
-            self._log(f"{name} opened Series ({pts} pts)!", kind="open")
+            bonus = res_info.get("opening_150_bonus")
+            if bonus:
+                self._log(f"{name} opened Series ({pts} pts) → 150+ BONUS ({bonus})!", kind="open")
+            else:
+                self._log(f"{name} opened Series ({pts} pts)!", kind="open")
         elif at == ActionType.OPEN_PAIRS:
             cnt = res_info.get("opened_pairs", len(action.melds))
             self._log(f"{name} opened Pairs ({cnt} pairs)!", kind="open")
@@ -401,7 +399,8 @@ class GameSession:
             "mode": self.mode,
             "bot_type": self.bot_type,
             "katlamali": self.katlamali,
-            "feed_penalty_multiplier": self.feed_penalty_multiplier,
+            "team_mode": self.team_mode,
+            "team_scores": list(self.engine.team_scores) if self.engine.team_scores else None,
             "reveal_hands": self.reveal_hands,
             "round_number": self.round_number,
             "current_player": self.engine.current_player,
@@ -449,7 +448,7 @@ class NewGameRequest(BaseModel):
     mode: Literal["play", "spectator"] = "play"
     bot_type: Literal["planner", "heuristic"] = "planner"
     katlamali: bool = False
-    feed_penalty_multiplier: int = 0
+    team_mode: bool = False
     reset_match: bool = True
     seed: Optional[int] = None
 
@@ -482,7 +481,7 @@ def api_new_game(req: NewGameRequest) -> dict[str, Any]:
         mode=req.mode,
         bot_type=req.bot_type,
         katlamali=req.katlamali,
-        feed_penalty_multiplier=req.feed_penalty_multiplier,
+        team_mode=req.team_mode,
         reset_match=req.reset_match,
         seed=req.seed,
     )
@@ -495,7 +494,7 @@ def api_next_round() -> dict[str, Any]:
         mode=session.mode,
         bot_type=session.bot_type,
         katlamali=session.katlamali,
-        feed_penalty_multiplier=session.feed_penalty_multiplier,
+        team_mode=session.team_mode,
         reset_match=False,
     )
     return session.get_state()

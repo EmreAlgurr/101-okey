@@ -457,57 +457,104 @@ def test_series_open_take_discard_for_new_meld_and_layoff() -> None:
     assert engine.can_take_discard(0)
 
 
-def test_house_rule_feed_penalty_multiplier() -> None:
-    """feed_penalty_multiplier=10 charges prev_player tile.value * 10 on TAKE_DISCARD (0 otherwise)."""
-    _, by_cn, fjs = _deck_lookup()
-    # Indicator R5 -> Joker is R6 -> False Joker has value 6
-    ind = by_cn[(Color.RED, 5)][0]
+def test_opening_150_bonus() -> None:
+    """Opening with >= 150 series points awards -202 bonus to the opener."""
+    _, by_cn, _ = _deck_lookup()
+    ind = by_cn[(Color.BLACK, 1)][0]  # Joker = K2
 
-    # 1. Taking R12 from P3 charges P3 +120
-    eng = Okey101Engine(feed_penalty_multiplier=10)
+    # 150+ opening: 4 sets of 13, 12, 11, 10 (52 + 48 + 44 + 30 = 174 >= 150)
+    eng = Okey101Engine()
     eng.reset(seed=30)
     eng.joker_spec = JokerSpec.from_indicator(ind)
-    eng.open_types[0] = OpenType.SERIES
     eng.current_player = 0
-    eng.phase = TurnPhase.DRAW
+    eng.phase = TurnPhase.PLAY
 
-    r10, r11, r12 = by_cn[(Color.RED, 10)][0], by_cn[(Color.RED, 11)][0], by_cn[(Color.RED, 12)][0]
-    eng.hands[0] = [r10, r11, by_cn[(Color.BLUE, 1)][0]]
-    eng.discard_piles[3] = [r12]
+    m1 = build_set([by_cn[(c, 13)][0] for c in Color], eng.joker_spec)  # 52
+    m2 = build_set([by_cn[(c, 12)][0] for c in Color], eng.joker_spec)  # 48
+    m3 = build_set([by_cn[(c, 11)][0] for c in Color], eng.joker_spec)  # 44
+    m4 = build_set([by_cn[(Color.RED, 10)][0], by_cn[(Color.YELLOW, 10)][0], by_cn[(Color.BLUE, 10)][0]], eng.joker_spec)  # 30
+    assert m1 and m2 and m3 and m4
+    extra = by_cn[(Color.RED, 1)][0]
+    eng.hands[0] = m1.tiles + m2.tiles + m3.tiles + m4.tiles + [extra]
 
-    obs = eng.get_observation(0)
-    assert obs.feed_penalty_multiplier == 10
-    assert eng.penalties[3] == 0
+    res = eng.step(Action(ActionType.OPEN_SERIES, melds=(m1, m2, m3, m4)))
+    assert res.info["opened_points"] == 174
+    assert res.info["opening_150_bonus"] == -202
+    assert eng.penalties[0] == -202
 
-    res = eng.step(Action(ActionType.TAKE_DISCARD))
-    assert eng.penalties[3] == 120
-    assert eng.penalties[0] == 0
-    assert res.info["feed_penalty_player"] == 3
-    assert res.info["feed_penalty_amount"] == 120
-
-    # 2. Taking False Joker (effective R6, value 6) charges P3 +60
-    eng2 = Okey101Engine(config=GameConfig(katlamali=True, feed_penalty_multiplier=10))
+    # < 150 opening (108 pts): no -202 bonus
+    eng2 = Okey101Engine()
     eng2.reset(seed=31)
     eng2.joker_spec = JokerSpec.from_indicator(ind)
-    eng2.open_types[0] = OpenType.SERIES
     eng2.current_player = 0
-    eng2.phase = TurnPhase.DRAW
-    eng2.hands[0] = [by_cn[(Color.RED, 4)][0], by_cn[(Color.RED, 5)][1], by_cn[(Color.BLUE, 2)][0]]
-    eng2.discard_piles[3] = [fjs[0]]
-    eng2.step(Action(ActionType.TAKE_DISCARD))
-    assert eng2.penalties[3] == 60
+    eng2.phase = TurnPhase.PLAY
+    s1 = build_set([by_cn[(Color.RED, 13)][0], by_cn[(Color.YELLOW, 13)][0], by_cn[(Color.BLUE, 13)][0]], eng2.joker_spec)  # 39
+    s2 = build_set([by_cn[(Color.RED, 12)][0], by_cn[(Color.YELLOW, 12)][0], by_cn[(Color.BLUE, 12)][0]], eng2.joker_spec)  # 36
+    s3 = build_set([by_cn[(Color.RED, 11)][0], by_cn[(Color.YELLOW, 11)][0], by_cn[(Color.BLUE, 11)][0]], eng2.joker_spec)  # 33
+    assert s1 and s2 and s3
+    eng2.hands[0] = s1.tiles + s2.tiles + s3.tiles + [extra]
+    res2 = eng2.step(Action(ActionType.OPEN_SERIES, melds=(s1, s2, s3)))
+    assert res2.info["opened_points"] == 108
+    assert "opening_150_bonus" not in res2.info
+    assert eng2.penalties[0] == 0
 
-    # 3. Drawing from deck instead of taking discard -> 0 feed penalty
-    eng3 = Okey101Engine(feed_penalty_multiplier=10)
-    eng3.reset(seed=32)
-    eng3.joker_spec = JokerSpec.from_indicator(ind)
-    eng3.open_types[0] = OpenType.SERIES
-    eng3.current_player = 0
-    eng3.phase = TurnPhase.DRAW
-    eng3.hands[0] = [r10, r11, by_cn[(Color.BLUE, 1)][0]]
-    eng3.discard_piles[3] = [r12]
-    eng3.step(Action(ActionType.DRAW_DECK))
-    assert eng3.penalties[3] == 0
+
+def test_team_mode_partner_hand_wiped_and_team_scores() -> None:
+    """In Team Mode, winning wipes partner's remaining hand penalty (0), keeping in-round penalties."""
+    _, by_cn, _ = _deck_lookup()
+    ind = by_cn[(Color.BLACK, 1)][0]  # Joker = K2
+    eng = Okey101Engine(config=GameConfig(team_mode=True))
+    eng.reset(seed=40)
+    eng.joker_spec = JokerSpec.from_indicator(ind)
+
+    # P0 (Team 0) already opened and finishes normally; P2 (Team 0 partner) is UNOPENED with penalty +101
+    eng.open_types = [OpenType.SERIES, OpenType.SERIES, OpenType.NONE, OpenType.NONE]
+    eng.penalties = [0, 0, 101, 0]
+    eng.opened_before_turn = True
+    eng.current_player = 0
+    eng.phase = TurnPhase.PLAY
+    eng.hands[0] = [by_cn[(Color.RED, 4)][0]]
+    eng.hands[1] = [by_cn[(Color.BLUE, 10)][0], by_cn[(Color.YELLOW, 5)][0]]  # 15 pts
+    eng.hands[2] = [by_cn[(Color.RED, 13)][0]]  # Unopened partner -> wiped to 0!
+    eng.hands[3] = [by_cn[(Color.BLUE, 9)][0]]  # Unopened opponent -> +202
+
+    res = eng.step(Action(ActionType.DISCARD, tile_id=eng.hands[0][0].tile_id))
+    assert res.done
+    assert res.winner == 0
+    assert res.round_scores == (-101, 15, 101, 202)
+    assert res.team_scores == (0, 217)
+
+
+def test_team_mode_katlamali_bar_only_raises_opponents() -> None:
+    """In Team Katlamali, partner's high opening raises opponents' bar, NOT partner's bar."""
+    _, by_cn, _ = _deck_lookup()
+    ind = by_cn[(Color.BLACK, 1)][0]  # Joker = K2
+    eng = Okey101Engine(config=GameConfig(katlamali=True, team_mode=True))
+    eng.reset(seed=41)
+    eng.joker_spec = JokerSpec.from_indicator(ind)
+    eng.current_player = 0
+    eng.phase = TurnPhase.PLAY
+
+    # P0 (Team 0) opens 140 points: 52 + 48 + 40? Let's do 52 (13x4) + 48 (12x4) + 33 (11x3) + 7? No, 10+10+10+10=40 -> 140!
+    m1 = build_set([by_cn[(c, 13)][0] for c in Color], eng.joker_spec)  # 52
+    m2 = build_set([by_cn[(c, 12)][0] for c in Color], eng.joker_spec)  # 48
+    m3 = build_set([by_cn[(c, 10)][0] for c in Color], eng.joker_spec)  # 40
+    assert m1 and m2 and m3
+    extra = by_cn[(Color.RED, 1)][0]
+    eng.hands[0] = m1.tiles + m2.tiles + m3.tiles + [extra]
+
+    eng.step(Action(ActionType.OPEN_SERIES, melds=(m1, m2, m3)))
+    assert eng.team_highest_series_open == [140, 100]
+
+    # Partner P2 (Team 0) STILL only needs 101!
+    assert eng.required_series_points_for(2) == 101
+    assert eng.get_observation(2).required_series_points == 101
+
+    # Opponents P1 and P3 (Team 1) must beat 140 -> need 141!
+    assert eng.required_series_points_for(1) == 141
+    assert eng.required_series_points_for(3) == 141
+    assert eng.get_observation(1).required_series_points == 141
+    assert eng.get_observation(3).required_series_points == 141
 
 
 def test_pairs_opener_cannot_lay_off_onto_runs_sets() -> None:

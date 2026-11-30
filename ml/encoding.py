@@ -57,17 +57,18 @@ ACTION_DIM = 61
 #   4: indicator tile one-hot (52)
 #   5: previous player's top discard one-hot (52)
 #   6: own hand tiles currently layable (islek) on table melds (52)
-# Context & Solver scalars = 36:
+# Context & Solver scalars = 38:
 #   5 joker/special scalars: own_real_jokers/2, own_false_jokers/2,
 #       discard_real_jokers/2, table_real_jokers/2, prev_discard_is_joker
 #   1 draw pile scalar: draw_pile_size / 21.0
 #   20 relative player scalars (4 players x 5: open_none, open_series, open_pairs,
 #       hand_size/22.0, penalties/202.0)
 #   2 turn phase one-hot (DRAW, PLAY)
-#   3 rule scalars: req_series/101.0, req_pairs/5.0, must_use_active
+#   5 rule scalars: req_series/101.0, req_pairs/5.0, must_use_active,
+#       katlamali_flag, team_mode_flag
 #   5 solver auxiliary features: best_open_points/101.0, best_pairs_count/5.0,
 #       min_deadwood/200.0, can_open_series, can_open_pairs
-STATE_DIM = 7 * NUM_KINDS + 36  # 400
+STATE_DIM = 7 * NUM_KINDS + 38  # 402
 
 
 def normalize_score(score: float) -> float:
@@ -170,7 +171,9 @@ def encode_obs(obs: Observation) -> np.ndarray:
     vec[idx + 2] = obs.required_series_points / 101.0
     vec[idx + 3] = obs.required_pairs_count / 5.0
     vec[idx + 4] = 1.0 if obs.must_use_tile_id is not None else 0.0
-    idx += 5
+    vec[idx + 5] = 1.0 if obs.katlamali else 0.0
+    vec[idx + 6] = 1.0 if obs.team_mode else 0.0
+    idx += 7
 
     # Solver auxiliary features
     hand = obs.hand

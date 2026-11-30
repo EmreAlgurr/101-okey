@@ -623,7 +623,7 @@
         <input type="checkbox" id="chkKatlamali" /> Katlamalı
       </label>
       <label class="ctrl-group" style="cursor:pointer;" title="Katlamalı + 10× Discard-Feeding Penalty">
-        <input type="checkbox" id="chkHouseRules" /> House (Katlamalı + 10× Feed)
+        <input type="checkbox" id="chkTeamMode" /> Eşli (Takımlı)
       </label>
       <label class="ctrl-group" style="cursor:pointer;">
         <input type="checkbox" id="chkReveal" /> Reveal Hands
@@ -1054,7 +1054,7 @@ function render() {
   document.getElementById('selMode').value = state.mode;
   document.getElementById('selBot').value = state.bot_type;
   document.getElementById('chkKatlamali').checked = state.katlamali;
-  document.getElementById('chkHouseRules').checked = state.katlamali && state.feed_penalty_multiplier === 10;
+  document.getElementById('chkTeamMode').checked = Boolean(state.team_mode);
   document.getElementById('chkReveal').checked = state.reveal_hands;
   document.getElementById('spectatorControls').style.display = state.mode === 'spectator' ? 'flex' : 'none';
   document.getElementById('humanActionButtons').style.display = state.mode === 'play' ? 'flex' : 'none';
@@ -1129,12 +1129,11 @@ function doLayOff(tileId, meldId, side) {
 document.getElementById('btnNewMatch').addEventListener('click', async () => {
   spectatorRunning = false;
   modalDismissedForRound = -1;
-  const houseOn = document.getElementById('chkHouseRules').checked;
   state = await api('/api/new_game', 'POST', {
     mode: document.getElementById('selMode').value,
     bot_type: document.getElementById('selBot').value,
-    katlamali: houseOn || document.getElementById('chkKatlamali').checked,
-    feed_penalty_multiplier: houseOn ? 10 : 0,
+    katlamali: document.getElementById('chkKatlamali').checked,
+    team_mode: document.getElementById('chkTeamMode').checked,
     reset_match: true,
   });
   selectedTileId = null;
@@ -1143,10 +1142,7 @@ document.getElementById('btnNewMatch').addEventListener('click', async () => {
 
 document.getElementById('selMode').addEventListener('change', () => document.getElementById('btnNewMatch').click());
 document.getElementById('chkKatlamali').addEventListener('change', () => document.getElementById('btnNewMatch').click());
-document.getElementById('chkHouseRules').addEventListener('change', (e) => {
-  if (e.target.checked) document.getElementById('chkKatlamali').checked = true;
-  document.getElementById('btnNewMatch').click();
-});
+document.getElementById('chkTeamMode').addEventListener('change', () => document.getElementById('btnNewMatch').click());
 
 document.getElementById('selBot').addEventListener('change', async (e) => {
   state = await api('/api/config', 'POST', { bot_type: e.target.value });

@@ -16,26 +16,27 @@ from engine import GameConfig, NUM_PLAYERS, Okey101Engine, OpenType
 
 
 def analyze_strategy(
-    num_rounds: int = 200,
-    num_scenarios: int = 60,
+    num_rounds: int = 150,
+    num_scenarios: int = 48,
     katlamali: bool = False,
-    feed_penalty_mult: int = 0,
+    team_mode: bool = False,
     seed: int = 100,
 ) -> None:
     t0 = time.perf_counter()
     config = GameConfig(
         katlamali=katlamali,
-        feed_penalty_multiplier=feed_penalty_mult,
+        team_mode=team_mode,
     )
 
     # Aggregators
     discard_rank_unopened: dict[int, int] = defaultdict(int)
     discard_rank_opened: dict[int, int] = defaultdict(int)
     discard_rank_evs: dict[int, list[float]] = defaultdict(list)
-    iso_high_ev_costs: list[float] = []  # EV cost of keeping isolated 10-13 vs discarding
-    iso_low_ev_costs: list[float] = []   # EV cost of keeping isolated 1-4 vs discarding
+    iso_high_ev_costs: list[float] = []
+    iso_low_ev_costs: list[float] = []
 
     pairs_decisions: list[dict[str, Any]] = []
+    chase_150_decisions: list[dict[str, Any]] = []
     open_series_immediate = 0
     open_pairs_immediate = 0
     open_pairs_delayed = 0
@@ -44,11 +45,14 @@ def analyze_strategy(
     draw_take_opened: list[float] = []
     draw_declined = 0
 
-    # Feed penalty & round stats
-    total_feed_penalties = 0
-    feed_penalty_events = 0
+    # Round stats
     all_round_scores: list[int] = []
+    all_team_scores: list[int] = []
     open_count = 0
+    bonus_150_events = 0
+    partner_wipe_events = 0
+    partner_wipe_saved_pts: list[int] = []
+    winner_rounds = 0
 
     # Joker counterfactual tracking (same hand: spend Joker & open now vs hold & wait 1 turn)
     joker_cf_open_evs: list[float] = []
@@ -68,26 +72,28 @@ def analyze_strategy(
         engine = Okey101Engine(config=config)
         engine.reset(seed=seed + r, starting_player=r % NUM_PLAYERS)
 
-        had_joker = [
-            any(engine.joker_spec.is_joker(t) for t in engine.hands[s])
-            for s in range(NUM_PLAYERS)
-        ]
-
         while not engine.done:
             p = engine.current_player
             obs = engine.get_observation(p)
-            if any(engine.joker_spec.is_joker(t) for t in engine.hands[p]):
-                had_joker[p] = True
             legal = engine.get_legal_actions()
             act = agents[p].select_action(obs, legal)
             res = engine.step(act)
-            if "feed_penalty_amount" in res.info:
-                total_feed_penalties += int(res.info["feed_penalty_amount"])  # type: ignore[arg-type]
-                feed_penalty_events += 1
+            if "opening_150_bonus" in res.info:
+                bonus_150_events += 1
 
         assert engine.round_scores is not None
         all_round_scores.extend(engine.round_scores)
+        if engine.team_scores is not None:
+            all_team_scores.extend(engine.team_scores)
         open_count += sum(1 for ot in engine.open_types if ot != OpenType.NONE)
+
+        if engine.winner is not None:
+            winner_rounds += 1
+            if team_mode:
+                partner = (engine.winner + 2) % NUM_PLAYERS
+                saved = engine._base_hand_penalty(partner) * engine.win_flags.win_multiplier
+                partner_wipe_events += 1
+                partner_wipe_saved_pts.append(saved)
 
         # Harvest decision logs
         for ag in agents:
@@ -106,7 +112,6 @@ def analyze_strategy(
                         if c["rank"] >= 1:
                             discard_rank_evs[c["rank"]].append(c["ev"] - best_ev)
                         if c["isolated"] and c["rank"] >= 10:
-                            # Cost of NOT discarding an isolated high tile when opened/unopened
                             if d["open_type"] != "none" and c["ev"] > best_ev:
                                 iso_high_ev_costs.append(c["ev"] - best_ev)
                         elif c["isolated"] and 1 <= c["rank"] <= 4:
@@ -119,6 +124,9 @@ def analyze_strategy(
                         open_pairs_immediate += 1
                     else:
                         open_pairs_delayed += 1
+
+                elif kind == "chase_150":
+                    chase_150_decisions.append(d)
 
                 elif kind == "open_choice":
                     if d["chosen"] == "open_series":
@@ -140,18 +148,17 @@ def analyze_strategy(
                         draw_declined += 1
 
     elapsed = time.perf_counter() - t0
-    rule_label = (
-        f"HOUSE RULES (katlamali={katlamali}, feed={feed_penalty_mult}x)"
-        if (katlamali or feed_penalty_mult > 0)
-        else "OFFICIAL RULES"
-    )
+    mode_tag = "TAKIMLI (EŞLİ)" if team_mode else "TEKLİ (SOLO)"
+    kat_tag = "KATLAMALI" if katlamali else "DÜZ"
+    rule_label = f"{mode_tag} {kat_tag} + 150=(-202)"
     print()
     print("=" * 88)
     print(
         f"  101 OKEY OPTIMAL STRATEGY REPORT — {rule_label}\n"
         f"  ({num_rounds} rounds / {num_rounds * 4} player-hands, "
         f"avg_score={sum(all_round_scores)/max(1,len(all_round_scores)):.2f}, "
-        f"open_rate={100.0*open_count/(num_rounds*4):.1f}%, {elapsed:.1f}s)"
+        f"open_rate={100.0*open_count/(num_rounds*4):.1f}%, "
+        f"win_finish={100.0*winner_rounds/max(1,num_rounds):.1f}%, {elapsed:.1f}s)"
     )
     print("=" * 88)
 
@@ -206,17 +213,35 @@ def analyze_strategy(
             f"avg draw_pile={avg_dp_w:.1f}, avg series_pts={avg_sp_w:.1f}"
         )
 
-    # 3. Opening Timing & Waiting
-    print("\n3. OPENING TIMING & WAITING")
-    print("-" * 84)
-    total_open_opps = open_series_immediate + open_pairs_immediate + open_pairs_delayed
-    delay_pct = 100.0 * open_pairs_delayed / max(1, total_open_opps)
+    # 3. 150+ Opening Bonus (-202) & Chase-150 Analysis
+    print("\n3. 150+ OPENING BONUS (-202) & CHASE-150 ANALYSIS")
+    print("-" * 88)
     print(
-        f"  Immediate Series Opens : {open_series_immediate} (100% immediate — avoiding +202 dominates)"
+        f"  150+ Openings Achieved : {bonus_150_events} / {num_rounds * 4} player-hands "
+        f"({100.0 * bonus_150_events / max(1, num_rounds * 4):.2f}%)"
     )
+    ch_wait = [d for d in chase_150_decisions if d["chosen"] == "wait_for_150"]
+    ch_open = [d for d in chase_150_decisions if d["chosen"] == "open_now"]
     print(
-        f"  Immediate Pairs Opens  : {open_pairs_immediate} | Delayed Pairs Opens: {open_pairs_delayed} "
-        f"(overall delay rate: {delay_pct:.1f}%)"
+        f"  118-149 pt Hands Evaluated (n={len(chase_150_decisions)}): "
+        f"Wait for 150 = {len(ch_wait)} ({100.0*len(ch_wait)/max(1,len(chase_150_decisions)):.1f}%) | "
+        f"Open Now = {len(ch_open)}"
+    )
+    if ch_wait:
+        avg_pts_w = sum(d["series_pts"] for d in ch_wait) / len(ch_wait)
+        avg_dp_w = sum(d["draw_pile_size"] for d in ch_wait) / len(ch_wait)
+        avg_gain_w = sum(d["ev_open"] - d["ev_wait"] for d in ch_wait) / len(ch_wait)
+        print(
+            f"    [WAIT-FOR-150 profile] avg_pts={avg_pts_w:.1f}, avg_draw_pile={avg_dp_w:.1f}, "
+            f"avg EV gain=+{avg_gain_w:.2f} pts"
+        )
+    if ch_open:
+        avg_pts_o = sum(d["series_pts"] for d in ch_open) / len(ch_open)
+        avg_dp_o = sum(d["draw_pile_size"] for d in ch_open) / len(ch_open)
+        print(f"    [OPEN-NOW profile]     avg_pts={avg_pts_o:.1f}, avg_draw_pile={avg_dp_o:.1f}")
+    print(
+        f"  Immediate Series Opens : {open_series_immediate} | "
+        f"Immediate Pairs: {open_pairs_immediate} | Delayed Pairs: {open_pairs_delayed}"
     )
 
     # 4. Counterfactual Joker (Okey) Test
@@ -236,9 +261,9 @@ def analyze_strategy(
         f"(better in {open_better_pct:.1f}% of hands)"
     )
 
-    # 5. Take Discard vs Draw Deck
-    print("\n5. TAKE DISCARD vs DRAW DECK (CRN EV GAIN)")
-    print("-" * 84)
+    # 5. Take Discard vs Draw Deck & Team Metrics
+    print("\n5. TAKE DISCARD vs DRAW DECK & TEAM METRICS")
+    print("-" * 88)
     avg_gain_u = sum(draw_take_unopened) / max(1, len(draw_take_unopened))
     avg_gain_o = sum(draw_take_opened) / max(1, len(draw_take_opened))
     print(
@@ -250,12 +275,15 @@ def analyze_strategy(
         f"avg EV gain = +{avg_gain_o:.2f} pts saved vs blind draw"
     )
     print(f"  Declined Legal Takes (mostly risky early pairs): {draw_declined}")
-    if feed_penalty_mult > 0:
-        avg_fp = total_feed_penalties / max(1, num_rounds * 4)
-        avg_fp_evt = total_feed_penalties / max(1, feed_penalty_events)
+    if team_mode:
+        avg_team = sum(all_team_scores) / max(1, len(all_team_scores))
+        avg_wipe = sum(partner_wipe_saved_pts) / max(1, len(partner_wipe_saved_pts))
         print(
-            f"  House-Rule {feed_penalty_mult}x Feed Penalties Triggered: {feed_penalty_events} times "
-            f"(avg +{avg_fp_evt:.1f} pts/event, +{avg_fp:.2f} pts/player-round)"
+            f"  Team Avg Score / Round : {avg_team:+.2f} pts (2 players combined)"
+        )
+        print(
+            f"  Partner Hand-Wipes     : {partner_wipe_events} / {num_rounds} rounds "
+            f"(avg {avg_wipe:.1f} pts wiped from winning partner's hand!)"
         )
     print("=" * 88)
     print()
@@ -263,22 +291,17 @@ def analyze_strategy(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Extract 101 Okey Optimal Strategy Report.")
-    parser.add_argument("--rounds", type=int, default=200, help="Number of rounds to simulate.")
-    parser.add_argument("--scenarios", type=int, default=60, help="CRN scenarios per decision.")
+    parser.add_argument("--rounds", type=int, default=150, help="Number of rounds to simulate.")
+    parser.add_argument("--scenarios", type=int, default=48, help="CRN scenarios per decision.")
     parser.add_argument("--katlamali", action="store_true", help="Enable katlamali rules.")
-    parser.add_argument(
-        "--feed-penalty-mult",
-        type=int,
-        default=0,
-        help="House-rule discard-feeding penalty multiplier (e.g. 10 -> tile.value * 10).",
-    )
+    parser.add_argument("--team-mode", action="store_true", help="Enable Team (Eşli) 101 rules.")
     parser.add_argument("--seed", type=int, default=100, help="Base RNG seed.")
     args = parser.parse_args()
     analyze_strategy(
         num_rounds=args.rounds,
         num_scenarios=args.scenarios,
         katlamali=args.katlamali,
-        feed_penalty_mult=args.feed_penalty_mult,
+        team_mode=args.team_mode,
         seed=args.seed,
     )
 

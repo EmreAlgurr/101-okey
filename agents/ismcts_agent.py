@@ -98,8 +98,8 @@ def sample_world(
 
     world = Okey101Engine(
         config=GameConfig(
-            katlamali=katlamali,
-            feed_penalty_multiplier=obs.feed_penalty_multiplier,
+            katlamali=obs.katlamali or katlamali,
+            team_mode=obs.team_mode,
         )
     )
     world.hands = [[] for _ in range(NUM_PLAYERS)]

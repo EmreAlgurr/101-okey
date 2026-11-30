@@ -81,10 +81,11 @@ class TableMeld:
 
 @dataclass(frozen=True, slots=True)
 class GameConfig:
-    """Configuration options for Official 101 Okey (and optional house rules)."""
+    """Configuration options for Official 101 Okey (Solo / Team, Düz / Katlamalı)."""
 
     katlamali: bool = False
-    feed_penalty_multiplier: int = 0
+    team_mode: bool = False
+    opening_150_bonus: int = -202
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +121,11 @@ class Observation:
     winner: Optional[int]
     win_flags: WinFlags
     round_scores: Optional[tuple[int, int, int, int]]
-    feed_penalty_multiplier: int = 0
+    katlamali: bool = False
+    team_mode: bool = False
+    team_scores: Optional[tuple[int, int]] = None
+    team_highest_series_open: tuple[int, int] = (100, 100)
+    team_highest_pairs_open: tuple[int, int] = (4, 4)
 
 
 @dataclass(slots=True)
@@ -133,23 +138,14 @@ class StepResult:
     round_scores: Optional[tuple[int, int, int, int]]
     penalty_incurred: int = 0
     info: dict[str, object] = field(default_factory=dict)
+    team_scores: Optional[tuple[int, int]] = None
 
 
 class Okey101Engine:
     """Headless 4-player Official Professional 101 Okey game engine."""
 
-    def __init__(
-        self,
-        config: Optional[GameConfig] = None,
-        feed_penalty_multiplier: Optional[int] = None,
-    ) -> None:
-        base_cfg = config or GameConfig()
-        if feed_penalty_multiplier is not None:
-            base_cfg = GameConfig(
-                katlamali=base_cfg.katlamali,
-                feed_penalty_multiplier=feed_penalty_multiplier,
-            )
-        self.config: GameConfig = base_cfg
+    def __init__(self, config: Optional[GameConfig] = None) -> None:
+        self.config: GameConfig = config or GameConfig()
         self.rng: random.Random = random.Random()
 
         self.hands: list[list[Tile]] = [[] for _ in range(NUM_PLAYERS)]
@@ -166,25 +162,50 @@ class Okey101Engine:
         self.opened_before_turn: bool = False
         self.highest_series_open: int = 100
         self.highest_pairs_open: int = 4
+        self.team_highest_series_open: list[int] = [100, 100]
+        self.team_highest_pairs_open: list[int] = [4, 4]
         self._next_meld_id: int = 0
 
         self.done: bool = False
         self.winner: Optional[int] = None
         self.win_flags: WinFlags = WinFlags()
         self.round_scores: Optional[tuple[int, int, int, int]] = None
+        self.team_scores: Optional[tuple[int, int]] = None
         self.turn_count: int = 0
+
+    @staticmethod
+    def team_of(player_id: int) -> int:
+        """Return team index (0 for P0/P2, 1 for P1/P3)."""
+        return player_id % 2
+
+    @staticmethod
+    def partner_of(player_id: int) -> int:
+        """Return partner seat index across the table."""
+        return (player_id + 2) % NUM_PLAYERS
+
+    def required_series_points_for(self, player_id: int) -> int:
+        if not self.config.katlamali:
+            return 101
+        if self.config.team_mode:
+            opp_team = 1 - self.team_of(player_id)
+            return self.team_highest_series_open[opp_team] + 1
+        return self.highest_series_open + 1
+
+    def required_pairs_count_for(self, player_id: int) -> int:
+        if not self.config.katlamali:
+            return 5
+        if self.config.team_mode:
+            opp_team = 1 - self.team_of(player_id)
+            return self.team_highest_pairs_open[opp_team] + 1
+        return self.highest_pairs_open + 1
 
     @property
     def required_series_points(self) -> int:
-        if self.config.katlamali:
-            return self.highest_series_open + 1
-        return 101
+        return self.required_series_points_for(self.current_player)
 
     @property
     def required_pairs_count(self) -> int:
-        if self.config.katlamali:
-            return self.highest_pairs_open + 1
-        return 5
+        return self.required_pairs_count_for(self.current_player)
 
     def reset(self, seed: Optional[int] = None, starting_player: int = 0) -> Observation:
         """Deal a fresh 106-tile Official 101 Okey round.
@@ -235,12 +256,15 @@ class Okey101Engine:
         self.opened_before_turn = False
         self.highest_series_open = 100
         self.highest_pairs_open = 4
+        self.team_highest_series_open = [100, 100]
+        self.team_highest_pairs_open = [4, 4]
         self._next_meld_id = 0
 
         self.done = False
         self.winner = None
         self.win_flags = WinFlags()
         self.round_scores = None
+        self.team_scores = None
         self.turn_count = 0
 
         return self.get_observation(self.current_player)
@@ -261,11 +285,14 @@ class Okey101Engine:
         copy_eng.opened_before_turn = self.opened_before_turn
         copy_eng.highest_series_open = self.highest_series_open
         copy_eng.highest_pairs_open = self.highest_pairs_open
+        copy_eng.team_highest_series_open = list(self.team_highest_series_open)
+        copy_eng.team_highest_pairs_open = list(self.team_highest_pairs_open)
         copy_eng._next_meld_id = self._next_meld_id
         copy_eng.done = self.done
         copy_eng.winner = self.winner
         copy_eng.win_flags = self.win_flags
         copy_eng.round_scores = self.round_scores
+        copy_eng.team_scores = self.team_scores
         copy_eng.turn_count = self.turn_count
         return copy_eng
 
@@ -300,7 +327,7 @@ class Okey101Engine:
             series_sol = solve_best_opening(
                 candidate_hand,
                 self.joker_spec,
-                min_points=self.required_series_points,
+                min_points=self.required_series_points_for(p),
                 required_tile_id=top_tile.tile_id,
             )
             if series_sol.meets_threshold:
@@ -308,7 +335,7 @@ class Okey101Engine:
             pairs_sol = solve_best_pairs(
                 candidate_hand,
                 self.joker_spec,
-                min_pairs=self.required_pairs_count,
+                min_pairs=self.required_pairs_count_for(p),
                 required_tile_id=top_tile.tile_id,
             )
             return pairs_sol.meets_threshold
@@ -441,8 +468,8 @@ class Okey101Engine:
             table_melds=tuple(tm.copy() for tm in self.table_melds),
             open_types=tuple(self.open_types),
             penalties=tuple(self.penalties),  # type: ignore[arg-type]
-            required_series_points=self.required_series_points,
-            required_pairs_count=self.required_pairs_count,
+            required_series_points=self.required_series_points_for(player_id),
+            required_pairs_count=self.required_pairs_count_for(player_id),
             must_use_tile_id=(
                 self.must_use_tile_id if player_id == self.current_player else None
             ),
@@ -450,7 +477,17 @@ class Okey101Engine:
             winner=self.winner,
             win_flags=self.win_flags,
             round_scores=self.round_scores,
-            feed_penalty_multiplier=self.config.feed_penalty_multiplier,
+            katlamali=self.config.katlamali,
+            team_mode=self.config.team_mode,
+            team_scores=self.team_scores,
+            team_highest_series_open=(
+                self.team_highest_series_open[0],
+                self.team_highest_series_open[1],
+            ),
+            team_highest_pairs_open=(
+                self.team_highest_pairs_open[0],
+                self.team_highest_pairs_open[1],
+            ),
         )
 
     def _remove_tiles_from_hand(self, player_id: int, tile_ids: Sequence[int]) -> list[Tile]:
@@ -500,6 +537,11 @@ class Okey101Engine:
                 hand_pen = self._base_hand_penalty(p)
                 scores.append(hand_pen + self.penalties[p])
             self.round_scores = tuple(scores)  # type: ignore[assignment]
+            self.team_scores = (
+                (scores[0] + scores[2], scores[1] + scores[3])
+                if self.config.team_mode
+                else None
+            )
             return
 
         win_by_elden = not self.opened_before_turn
@@ -522,16 +564,26 @@ class Okey101Engine:
         )
 
         scores = [0] * NUM_PLAYERS
-        # Winner receives negative bonus + any in-round penalties
+        # Winner receives negative bonus + any in-round penalties/bonuses
         scores[winner] = (-101 * mult) + self.penalties[winner]
+        partner = self.partner_of(winner) if self.config.team_mode else -1
 
         for p in range(NUM_PLAYERS):
             if p == winner:
                 continue
-            hand_pen = self._base_hand_penalty(p) * mult
-            scores[p] = hand_pen + self.penalties[p]
+            if p == partner:
+                # Team mode (101 Okey Plus standard): winner's partner hand penalty is wiped (0)
+                scores[p] = self.penalties[p]
+            else:
+                hand_pen = self._base_hand_penalty(p) * mult
+                scores[p] = hand_pen + self.penalties[p]
 
         self.round_scores = tuple(scores)  # type: ignore[assignment]
+        self.team_scores = (
+            (scores[0] + scores[2], scores[1] + scores[3])
+            if self.config.team_mode
+            else None
+        )
 
     def _base_hand_penalty(self, player_id: int) -> int:
         """Base hand penalty before winner's multiplier is applied.
@@ -596,21 +648,13 @@ class Okey101Engine:
                 self.phase = TurnPhase.PLAY
                 info["taken_tile"] = taken
 
-                # Optional house rule: Discard-Feeding Penalty (prev_player pays tile.value * mult)
-                if self.config.feed_penalty_multiplier > 0:
-                    eff_val = self.joker_spec.effective_value(taken)
-                    tile_val = eff_val if eff_val is not None else self.joker_spec.joker_number
-                    feed_pen = tile_val * self.config.feed_penalty_multiplier
-                    self.penalties[prev_p] += feed_pen
-                    info["feed_penalty_player"] = prev_p
-                    info["feed_penalty_amount"] = feed_pen
-
                 return StepResult(
                     observation=self.get_observation(self.current_player),
                     done=False,
                     winner=None,
                     round_scores=None,
                     info=info,
+                    team_scores=self.team_scores,
                 )
 
             raise ValueError(f"Action {atype} is illegal during DRAW phase.")
@@ -632,9 +676,10 @@ class Okey101Engine:
                 total_pts += m.points
                 all_tids.extend(pt.tile.tile_id for pt in m.placed_tiles)
 
-            if total_pts < self.required_series_points:
+            req_pts = self.required_series_points_for(p)
+            if total_pts < req_pts:
                 raise ValueError(
-                    f"OPEN_SERIES points {total_pts} < required {self.required_series_points}."
+                    f"OPEN_SERIES points {total_pts} < required {req_pts}."
                 )
 
             self._remove_tiles_from_hand(p, all_tids)
@@ -644,7 +689,16 @@ class Okey101Engine:
             self.open_types[p] = OpenType.SERIES
             if self.config.katlamali:
                 self.highest_series_open = max(self.highest_series_open, total_pts)
+                t_idx = self.team_of(p)
+                self.team_highest_series_open[t_idx] = max(
+                    self.team_highest_series_open[t_idx], total_pts
+                )
             info["opened_points"] = total_pts
+
+            # 150+ Opening Bonus (-202)
+            if total_pts >= 150 and self.config.opening_150_bonus != 0:
+                self.penalties[p] += self.config.opening_150_bonus
+                info["opening_150_bonus"] = self.config.opening_150_bonus
 
             if not self.hands[p]:
                 self._finalize_round(winner=p, win_by_okey=False)
@@ -655,14 +709,16 @@ class Okey101Engine:
                 winner=self.winner,
                 round_scores=self.round_scores,
                 info=info,
+                team_scores=self.team_scores,
             )
 
         if atype == ActionType.OPEN_PAIRS:
             if self.open_types[p] != OpenType.NONE:
                 raise ValueError(f"Player {p} has already opened.")
-            if len(action.melds) < self.required_pairs_count:
+            req_pairs = self.required_pairs_count_for(p)
+            if len(action.melds) < req_pairs:
                 raise ValueError(
-                    f"OPEN_PAIRS count {len(action.melds)} < required {self.required_pairs_count}."
+                    f"OPEN_PAIRS count {len(action.melds)} < required {req_pairs}."
                 )
 
             all_tids = []
@@ -680,6 +736,10 @@ class Okey101Engine:
             self.open_types[p] = OpenType.PAIRS
             if self.config.katlamali:
                 self.highest_pairs_open = max(self.highest_pairs_open, len(action.melds))
+                t_idx = self.team_of(p)
+                self.team_highest_pairs_open[t_idx] = max(
+                    self.team_highest_pairs_open[t_idx], len(action.melds)
+                )
             info["opened_pairs"] = len(action.melds)
 
             if not self.hands[p]:
@@ -691,6 +751,7 @@ class Okey101Engine:
                 winner=self.winner,
                 round_scores=self.round_scores,
                 info=info,
+                team_scores=self.team_scores,
             )
 
         if atype == ActionType.MELD:
@@ -723,6 +784,7 @@ class Okey101Engine:
                 winner=self.winner,
                 round_scores=self.round_scores,
                 info=info,
+                team_scores=self.team_scores,
             )
 
         if atype == ActionType.LAY_OFF:
@@ -758,6 +820,7 @@ class Okey101Engine:
                 winner=self.winner,
                 round_scores=self.round_scores,
                 info=info,
+                team_scores=self.team_scores,
             )
 
         if atype == ActionType.DISCARD:
@@ -785,6 +848,7 @@ class Okey101Engine:
                     round_scores=self.round_scores,
                     penalty_incurred=0,
                     info=info,
+                    team_scores=self.team_scores,
                 )
 
             # Non-winning discard: check official +101 penalties
@@ -807,6 +871,7 @@ class Okey101Engine:
                     round_scores=self.round_scores,
                     penalty_incurred=penalty_incurred,
                     info=info,
+                    team_scores=self.team_scores,
                 )
 
             self._advance_turn()

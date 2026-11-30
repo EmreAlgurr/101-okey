@@ -237,6 +237,7 @@ def _rollout(
     hand = list(start_hand)
     table = list(ctx.table)
     n = len(draws)
+    opening_bonus = 0.0
 
     for i, t in enumerate(draws):
         remaining = n - i - 1
@@ -249,6 +250,8 @@ def _rollout(
                 if sol.meets_threshold:
                     ot = OpenType.SERIES
                     elden = True
+                    if sol.total_points >= 150:
+                        opening_bonus -= 202.0
                     table.extend(sol.melds)
                     hand = list(sol.deadwood_tiles)
                 else:
@@ -277,15 +280,15 @@ def _rollout(
 
         if ot != OpenType.NONE:
             if not hand:
-                return _win_value(False, elden, ot == OpenType.PAIRS)
+                return _win_value(False, elden, ot == OpenType.PAIRS) + opening_bonus
             if len(hand) == 1:
-                return _win_value(spec.is_joker(hand[0]), elden, ot == OpenType.PAIRS)
+                return _win_value(spec.is_joker(hand[0]), elden, ot == OpenType.PAIRS) + opening_bonus
 
         hand.remove(_pick_rollout_discard(hand, ot, melded_ids, table, spec, remaining))
 
     pen = _final_penalty(hand, ot, spec)
     # If an opponent won early, small expected multiplier risk (e.g. Okey/Pairs finish)
-    return pen * 1.08 if truncated_by_opp else pen
+    return (pen * 1.08 if truncated_by_opp else pen) + opening_bonus
 
 
 # ---------------------------------------------------------------------------
@@ -297,12 +300,14 @@ def opponent_cycle_finish_hazard(obs: Observation) -> float:
     """Estimate probability that an opponent finishes within 1 full table cycle.
 
     Strictly gated to opened opponents with <= 4 tiles left so early-round
-    CRN scenarios are never artificially truncated.
+    CRN scenarios are never artificially truncated. In team mode, partner is excluded
+    because partner finishing wipes our hand penalty to 0.
     """
     me = obs.player_id
+    partner = (me + 2) % NUM_PLAYERS if obs.team_mode else -1
     survive = 1.0
     for opp in range(NUM_PLAYERS):
-        if opp == me:
+        if opp == me or opp == partner:
             continue
         if obs.open_types[opp] == OpenType.NONE:
             continue
@@ -326,12 +331,9 @@ def next_player_feed_penalty(
     obs: Observation,
     visible_counts: Counter[int],
 ) -> float:
-    """Calibrated expected-cost penalty for potentially feeding the next player.
+    """Calibrated expected-cost penalty for potentially feeding the next player (always an opponent).
 
-    - Official rules (`feed_penalty_multiplier == 0`): gentle defensive tie-break
-      (halved while unopened so opening rate is never sacrificed).
-    - House rules (`feed_penalty_multiplier > 0`): scales directly with
-      `tile.value * feed_penalty_multiplier * P(next_player_takes_tile)`.
+    Gentle defensive tie-break (halved while unopened so opening rate is never sacrificed).
     """
     spec = obs.joker_spec
     if spec.is_joker(tile):
@@ -393,12 +395,6 @@ def next_player_feed_penalty(
         base_take = 0.13 if obs.draw_pile_size <= 12 else 0.08
         high_boost = 1.0 + (0.08 * (n - 8) if n >= 9 else 0.0)
         p_take = base_take * centrality * liveness * high_boost
-
-    # House-rule direct feed penalty: tile.value * mult * P(take) + tactical swing
-    if obs.feed_penalty_multiplier > 0:
-        direct_pen = n * obs.feed_penalty_multiplier * p_take
-        tactical_pen = 6.0 * p_take
-        return direct_pen + tactical_pen
 
     # Official rules: halved weight while unopened to protect opening rate
     tactical_weight = 6.0 if my_ot == OpenType.NONE else 12.0
@@ -672,41 +668,99 @@ class PlannerAgent(Agent):
             if open_pairs and len(hand) - sum(m.size for m in open_pairs[0].melds) <= 1:
                 self._log_decision("open_choice", obs, {"chosen": "open_pairs", "ev_advantage": 101.0})
                 return open_pairs[0]
+
+            series_pts = sum(m.points for m in open_series[0].melds)
             joker_used_in_open = any(
                 spec.is_joker(pt.tile)
                 for m in open_series[0].melds
                 for pt in m.placed_tiles
             )
+
+            # Helper to compute exact CRN EV of opening right now
+            def _eval_open_now(ctx: _Ctx, seqs: Sequence[tuple[list[Tile], bool]]) -> float:
+                bonus = -202.0 if series_pts >= 150 else 0.0
+                used_ids = {pt.tile.tile_id for m in open_series[0].melds for pt in m.placed_tiles}
+                dw = [t for t in hand if t.tile_id not in used_ids]
+                if len(dw) <= 1:
+                    return _win_value(len(dw) == 1 and spec.is_joker(dw[0]), True, False) + bonus
+                dw_rem = list(dw)
+                dw_rem.remove(
+                    _pick_rollout_discard(
+                        dw_rem,
+                        OpenType.SERIES,
+                        frozenset(),
+                        list(ctx.table) + list(open_series[0].melds),
+                        spec,
+                        len(seqs[0][0]),
+                    )
+                )
+                open_ctx = _Ctx(
+                    spec=spec,
+                    req_pts=ctx.req_pts,
+                    req_pairs=ctx.req_pairs,
+                    table=ctx.table + tuple(open_series[0].melds),
+                )
+                return (
+                    sum(_rollout(dw_rem, OpenType.SERIES, s, open_ctx, frozenset(), tr) for s, tr in seqs)
+                    / len(seqs)
+                    + bonus
+                )
+
+            # 150+ Opening Bonus (-202) Chase Decision:
+            # In Düz 101, bar never rises -> chasing from >=128 pts with >=10 tiles left is +EV.
+            # In Katlamalı, waiting risks bar lockout -> only chase when very close (>=138 pts) & early (>=14 tiles).
+            min_chase_pts = 138 if obs.katlamali else 128
+            min_chase_pile = 14 if obs.katlamali else 10
+            if (
+                min_chase_pts <= series_pts < 150
+                and discards
+                and obs.must_use_tile_id is None
+                and obs.draw_pile_size >= min_chase_pile
+            ):
+                ctx = self._ctx(obs)
+                seqs = self._seqs(obs, first=NUM_PLAYERS)
+                ev_open = _eval_open_now(ctx, seqs)
+                best_disc, ev_wait = self._evaluate_discards(obs, discards, ctx, seqs, log=False)
+
+                # Account for Katlamalı bar-raising risk when waiting
+                me = obs.player_id
+                partner = (me + 2) % NUM_PLAYERS if obs.team_mode else -1
+                unopened_opps = sum(
+                    1
+                    for p in range(NUM_PLAYERS)
+                    if p != me and p != partner and obs.open_types[p] == OpenType.NONE
+                )
+                if obs.katlamali and unopened_opps > 0:
+                    ev_wait += 7.0 * unopened_opps
+                    if obs.team_mode:
+                        # In Team Katlamalı, opening high raises opponents' bar without hurting partner
+                        ev_open -= 8.0 * unopened_opps
+
+                should_wait = ev_wait < ev_open - 5.0
+                self._log_decision(
+                    "chase_150",
+                    obs,
+                    {
+                        "series_pts": series_pts,
+                        "chosen": "wait_for_150" if should_wait else "open_now",
+                        "ev_open": ev_open,
+                        "ev_wait": ev_wait,
+                        "ev_advantage": abs(ev_open - ev_wait),
+                    },
+                )
+                if should_wait:
+                    return best_disc
+
             payload: dict[str, Any] = {
                 "chosen": "open_series",
-                "series_points": sum(m.points for m in open_series[0].melds),
+                "series_points": series_pts,
                 "pairs_available": open_pairs is not None,
                 "ev_advantage": 80.0,
             }
             if self.record_decisions and joker_used_in_open and discards:
                 ctx = self._ctx(obs)
                 seqs = self._seqs(obs, first=NUM_PLAYERS)
-                used_ids = {pt.tile.tile_id for m in open_series[0].melds for pt in m.placed_tiles}
-                dw = [t for t in hand if t.tile_id not in used_ids]
-                if len(dw) <= 1:
-                    ev_open = _win_value(len(dw) == 1 and spec.is_joker(dw[0]), True, False)
-                else:
-                    dw_rem = list(dw)
-                    dw_rem.remove(
-                        _pick_rollout_discard(
-                            dw_rem, OpenType.SERIES, frozenset(), list(ctx.table) + list(open_series[0].melds), spec, len(seqs[0][0])
-                        )
-                    )
-                    open_ctx = _Ctx(
-                        spec=spec,
-                        req_pts=ctx.req_pts,
-                        req_pairs=ctx.req_pairs,
-                        table=ctx.table + tuple(open_series[0].melds),
-                    )
-                    ev_open = sum(
-                        _rollout(dw_rem, OpenType.SERIES, s, open_ctx, frozenset(), tr)
-                        for s, tr in seqs
-                    ) / len(seqs)
+                ev_open = _eval_open_now(ctx, seqs)
                 _, ev_wait = self._evaluate_discards(obs, discards, ctx, seqs, log=False)
                 payload["joker_cf_ev_open"] = ev_open
                 payload["joker_cf_ev_wait"] = ev_wait
