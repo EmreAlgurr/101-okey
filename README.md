@@ -50,7 +50,7 @@ Python ile sıfırdan geliştirilmiş; **Resmi Profesyonel 101 Okey** kuralları
 
 ### Tur Döngüsü, 150+ Bonusu ve Takımlı (Eşli) Kurallar (`engine.py`)
 - **Dağıtım:** Başlayan oyuncuya 22, diğer 3 oyuncuya 21 taş; ortada 21 taşlık çekme destesi.
-- **Yandan Taş Alma (`TAKE_DISCARD`):** Solundaki oyuncunun attığı taşı almak **yalnızca** o taş aynı tur içinde hemen açılışta, yeni perde veya işlek olarak kullanılabiliyorsa yasaldır (`must_use_tile_id` ile zorunlu kılınır). Yandan taş alımında taş yedirme cezası yoktur.
+- **Yandan Taş Alma (`TAKE_DISCARD`):** Solundaki oyuncunun attığı taşı almak **yalnızca** o taş aynı tur içinde hemen açılışta, yeni perde veya işlek olarak kullanılabiliyorsa yasaldır (`must_use_tile_id` ile zorunlu kılınır).
 - **`150+` Açılış Bonusu (`-202`):** Seri/per ile elini **`≥ 150` puanla** açan oyuncuya anında **`-202` puan bonus** yazılır.
 - **Oyun İçi Cezalar:**
   - Masadaki açık perlere işlenebilen (**işlek**) bir taşı bitmeden atmak: **`+101`**
@@ -133,7 +133,7 @@ Aşağıdaki tablo, 1'den 13'e kadar her taşın **açmadan önce** ve **açtık
 
 > **Önemli Gözlem — Açmadan Önce vs Açtıktan Sonra Tam Tersine Dönen Eğri:**
 > - **Açmadan önce:** `1–2` taşları toplam atışların **`%22.4 – %24.8`**'ini oluştururken `5–8` taşları yalnızca `%23–25` civarında kalır (101/150 barajına ulaşmak için yüksek ve orta-yüksek bağlantılar korunur).
-> - **Açtıktan sonra:** 10× taş yedirme cezası kalktığı için strateji **%100 tersine döner**: `10–13` taşları toplam atışların **`%44.8 – %50.0`**'ini oluşturur; `1–2` taşları ise sadece **`%2.5 – %3.9`** atılır! Açtıktan sonra elde yüksek ölü taş (`10–13`) tutup düşük taş (`1–4`) atmak el sonu cezasını doğrudan şişirir.
+> - **Açtıktan sonra:** Strateji **%100 tersine döner**: `10–13` taşları toplam atışların **`%44.8 – %50.0`**'ini oluşturur; `1–2` taşları ise sadece **`%2.5 – %3.9`** atılır! Açtıktan sonra elde yüksek ölü taş (`10–13`) tutup düşük taş (`1–4`) atmak el sonu cezasını doğrudan şişirir.
 
 ---
 
@@ -180,7 +180,7 @@ Takımlı (Eşli) modda iki kural oyunun matematiğini kökten değiştirir:
   - **`2` ve `12`:** **2 seri** → **Toplam 5 kombinasyon**.
   - **`3–11` (İç taşlar):** **3 seri** → **Toplam 6 kombinasyon**.
 
-**Sonuç:** 10× taş yedirme cezası olmadığı için açtıktan sonra izole bir `13` atmak, hem elden en büyük puan yükünü (`-13` puan) indirir hem de yalnızca 4 kombinasyonla rakibe en az seri bağlantısı veren yüksek taştır! Buna karşılık `5–9` arası canlı iç taşlar (6 kombinasyon) sağındaki rakibe seri/per bağlatma ihtimali en yüksek taşlardır.
+**Sonuç:** Açtıktan sonra izole bir `13` atmak, hem elden en büyük puan yükünü (`-13` puan) indirir hem de yalnızca 4 kombinasyonla rakibe en az seri bağlantısı veren yüksek taştır! Buna karşılık `5–9` arası canlı iç taşlar (6 kombinasyon) sağındaki rakibe seri/per bağlatma ihtimali en yüksek taşlardır.
 
 ---
 
@@ -212,16 +212,33 @@ Aynı elde, Okey'i harcayarak şu an açabilmek (**Aksiyon A**) ile Okey'i elde 
 
 ---
 
-### 6.7. Teorem 6: `1-2-3` Serisini Bozmak vs Yana İzole `12–13` Atmak
-10× taş yedirme cezası olmayan yeni kurallarda, "sağdaki rakibe `12` veya `13` gitmesin diye elimdeki `1-2-3` serisini bozup `1` atayım mı?" sorusunun kapalı-form EV analizi **el açma durumuna göre** ikiye ayrılır:
+### 6.7. Teorem 6: Hazır Per Bozma vs İzole / Yüksek Taş Atma Eşitliği (Genel Analiz)
+Elinde toplam $V_M$ puanlık hazır bir 3'lü per $M$ ve alternatif bir taş $x$ (değeri $v_x$) bulunduğunda; $M$ perini bozup içinden $v_1$ değerli bir taşı atmak (elde $R_M = V_M - v_1$ kalan yük bırakır) ile $x$ taşını atmak arasındaki kararın genel EV eşitliği **el açma durumuna ve $x$'in bağlantı potansiyeline** göre üç duruma ayrılır:
 
-- **Elini Açtıktan Sonra (`Opened`):**
-  - `1-2-3` serisi masaya inebilir (0 el cezası, bitmeye 3 taş daha yakın). Seriyi bozup `1` atarsan elde `2 + 3 + 13 = 18` puan (veya `12` ile `17` puan) kalır.
-  - Doğrudan yedirme cezası `0` olduğundan, izole `13` (yalnızca 4 kombinasyonlu uç taş, $p_{\text{al}} \approx \%6\text{–}10$) atmak yerine seriyi bozmak **kesin `-13` ile `-18` puan net `-EV`** kaybettirir. **Açtıktan sonra seri bozulmaz; izole `12–13` atılır.**
+- $p_x$: Sağdaki rakibin $x$ taşını `TAKE_DISCARD` ile alma olasılığı (uç taşlarda düşük, canlı `5–9` iç taşlarda yüksek),
+- $C_{\text{rakip}}(x)$: Rakibin o taşı almasının sana/takımına oluşturacağı taktiksel maliyet (açılış, işlek veya bitiş hızlanması),
+- $\Delta P_{\text{aç}}$: $x$ taşını elde tutarak yeni bir $V_{\text{yeni}}$ puanlık per tamamlamanın açılış (veya `150+`) olasılığındaki net değişimi.
 
-- **Elini Açmadan Önce (`Unopened`):**
-  - **Durum 1 — `12` veya `13` tamamen izole (bağlantısız) ise:** Sırf rakibe gitmesin diye hazır `1-2-3` serisini bozmak yine **`-EV`**'dir. `13` tek taraflı uç taştır; rakibin onu alıp açma ihtimali düşük, senin hazır 3'lünü bozup elinde ölü `+13` taşımanın maliyeti yüksektir. **İstisna:** Son 1–2 turda sağındaki açık olmayan rakibin tek yüksek taşla açacağını (ör. sürekli düşük taş yakıp yüksek biriktirdiğini) okuyorsan savunma amaçlı `12–13` kesilebilir.
-  - **Durum 2 — `12–13` bağlantılıysa (ör. `12-13` ikilisi veya iki farklı `12`):** `1-2-3`'ün 101 katkısı yalnızca `6` puandır; `11-12-13` veya `12-12-12` perinin katkısı **`36` puandır**. Elini `101`/`150`'ye ulaştırmak için `1-2-3` serisinden `1`'i feda etmek (sadece rakibe vermemek için değil, kendi `36` puanlık perini kurmak için) net **`+EV`**'dir!
+1. **Elini Açtıktan Sonra (`Opened`):**
+   - Hazır $M$ peri doğrudan masaya inerek `0` ölü puan bırakır ve bitişe 3 taş yaklaştırır ($\Delta_{\text{bitiş}}$). Per bozmanın kârlı olma şartı:
+
+   $$p_x \cdot C_{\text{rakip}}(x) > R_M + v_x + \Delta_{\text{bitiş}}$$
+
+   - Sağdaki rakip bitmeye çok yakın değilse ($\le 2$ taş) sol taraf sağ taraftan her zaman küçüktür. **Açtıktan sonra hazır per bozulmaz; yüksek ölü taş doğrudan atılır.**
+
+2. **Elini Açmadan Önce — Alternatif Taş $x$ İzole İse ($\Delta P_{\text{aç}}(x) \approx 0$):**
+   - Sırf rakibe gitmesin diye hazır bir peri bozmanın şartı:
+
+   $$p_x \cdot C_{\text{rakip}}(x) > P_{\text{aç}} \cdot (R_M + v_x) + \Delta P_{\text{aç}}(V_M) \cdot (202 - D_{\text{açık}})$$
+
+   - Hazır perini bozmak hem kendi açılış puanından $V_M$ eksiltir hem de açtıktan sonra elde ölü yük bırakır. **Yalnızca son turlarda sağdaki rakibin açış/bitiş için kritik bir merkez taşı (`5–11`) beklediği net okunuyorsa savunma amaçlı per bozulur; normal akışta izole taş (özellikle uç taşlar) atılır.**
+
+3. **Elini Açmadan Önce — Alternatif Taş $x$ Yüksek Puanlı Bir Bağlantının Parçasıysa ($V_{\text{yeni}} \gg V_M$):**
+   - Elinde düşük puanlı bir hazır per ($V_M$ küçük) varken, $x$ taşı yüksek puanlı bir 2'li bağlantıya (`30–39` puanlık per potansiyeli) aitse, $M$'den uç bir taşı feda edip $x$'i korumanın şartı:
+
+   $$\Delta P_{\text{aç}}(V_{\text{yeni}} - V_M) \cdot (202 - D_{\text{açık}}) > P_{\text{aç}} \cdot R_M$$
+
+   - `101` veya `150+` barajına ulaşmak için yüksek puanlı per potansiyeli düşük puanlı hazır perin çok üzerindeyse, düşük perden taş yakmak **kendi açılış olasılığını maksimize ettiği için net `+EV`'dir**.
 
 ---
 
@@ -231,10 +248,10 @@ Aynı elde, Okey'i harcayarak şu an açabilmek (**Aksiyon A**) ile Okey'i elde 
    - **Katlamalıda:** `101–137` puan arası bekleme, **hemen aç** (yoksa rakip barajı yükseltip seni `+202`'ye kilitler!). Yalnızca **`≥ 138` puan ve yerde `≥ 14` taş** varken 1 tur 150 kovala.
 2. **Takımlı (Eşli) Modda Altın Taktikler:**
    - **Eşli Katlamalıda yüksek açılış (`125–145`) silah gibidir:** Eşin yine `101` açabilir ama iki rakip birden kilitlenir.
-   - **Bitme yarışı her şeyden önemlidir:** Bitirdiğinde eşinin elinden ortalama **`85–88` puan** (açmadıysa `202` puan!) silinir. Okey'i saklayıp fantazi yapmak yerine harcayıp aç ve bitmeye koş (`+13.46` EV).
+   - **Bitme yarışı her şeyden önemlidir:** Bitirdiğinde eşinin elinden ortalama **`85–88` puan** (açmadıysa `202` puan!) silinir. Okey'i saklayıp fantezi yapmak yerine harcayıp aç ve bitmeye koş (`+13.46` EV).
 3. **Taş Atma Sırası (Açmadan Önce vs Açtıktan Sonra):**
    - **Açmadan önce:** Önce bağlantısız **`1–3`**'leri yak (`101/150` katkıları yok). Yüksek (`9–13`) taşların bağlantılılarını koru.
-   - **Açtıktan sonra:** Taş yedirme cezası olmadığı için **hemen en yüksek ölü taşları (`13, 12, 11, 10`) boşalt** (toplam atışların ~%48'i); **`1–3`**'leri elde tut. Eşit değerde iki taş varsa canlı merkez taş (`5–9`) yerine uç taş (`13, 12`) at.
+   - **Açtıktan sonra:** **Hemen en yüksek ölü taşları (`13, 12, 11, 10`) boşalt** (toplam atışların ~%48'i); **`1–3`**'leri elde tut. Eşit değerde iki taş varsa canlı merkez taş (`5–9`) yerine uç taş (`13, 12`) at.
 4. **Yandan Taş Alma (`TAKE_DISCARD`):**
    - Açılış için soldan taş almak kör çekişe göre **`+46` ile `+60` puan EV** kazandırır — neredeyse her zaman al.
    - Açtıktan sonra işlek/per için soldan taş almak **`+19` ile `+24` puan EV** kazandırır — hızla el boşalt.
